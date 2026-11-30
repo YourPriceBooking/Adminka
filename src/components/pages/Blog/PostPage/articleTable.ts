@@ -47,7 +47,9 @@ export function hasUnsupportedTables(markup: string): boolean {
 const Embed = Quill.import('blots/block/embed');
 class ArticleTableBlot extends Embed {
   static blotName = tableFormat;
+
   static tagName = 'DIV';
+
   static className = 'ql-article-table';
 
   static create(value: ArticleTable) {
