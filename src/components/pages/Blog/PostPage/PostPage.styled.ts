@@ -206,4 +206,26 @@ export const PostContent = styled.div`
     width: 45%;
     height: 300px;
   }
+
+  .article-table-editor {
+    border: 1px solid #dce1d7;
+    border-radius: 8px;
+    display: grid;
+    gap: 8px;
+    margin: 12px 0;
+    padding: 12px;
+    textarea { width: 100%; font: 13px/1.5 monospace; }
+    .article-table-grid { overflow: auto; max-height: 280px; }
+    .article-table-grid-row { display: grid; min-width: fit-content; gap: 4px; margin-bottom: 4px; }
+    .article-table-grid-row input { width: 100%; min-width: 0; }
+    .article-table-grid-row:first-child { background: #eef1e8; }
+  }
+  .ql-article-table {
+    margin: 12px 0;
+    overflow-x: auto;
+    table { width: 100%; border-collapse: collapse; }
+    td, th { border-bottom: 1px solid #e6eae2; padding: 7px 10px; text-align: left; }
+    thead th { background: #eef1e8; }
+    caption { text-align: left; font-weight: 600; }
+  }
 `;

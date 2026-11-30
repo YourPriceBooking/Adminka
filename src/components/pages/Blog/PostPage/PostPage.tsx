@@ -19,6 +19,8 @@ import {
   existingCover, hydrateArticleMedia, prepareArticleMedia, type ExistingMedia,
 } from './existingArticleMedia';
 import { getArticleMediaGatewayPath, saveArticleMedia } from './articleMediaGateway';
+import ArticleTableEditor from './ArticleTableEditor';
+import { articleTableSelector, hasUnsupportedTables, readArticleTable, tableFormat, type ArticleTable } from './articleTable';
 import ImageUploadModal from './ImageUploadModal/ImageUploadModal';
 import { appendPostImages, getInlineImageInsertion, type PostImage } from './postImages';
 
@@ -88,6 +90,8 @@ type CountryResponse = {
 };
 
 const PostPage: React.FC = () => {
+  const [tableDraft, setTableDraft] = useState<{ target?: Element; existing?: ArticleTable } | null>(null);
+  const [protectedTableArticle, setProtectedTableArticle] = useState(false);
   const [canUseCustomSlug, setCanUseCustomSlug] = useState(false);
   const [editorialSnapshot, setEditorialSnapshot] = useState<EditorialSnapshot | null>(null);
   const [savedMedia, setSavedMedia] = useState<ExistingMedia | null>(null);
@@ -104,7 +108,7 @@ const PostPage: React.FC = () => {
   const navigate = useNavigate();
   const adminToken = useAppSelector(selectEmailSlice);
   const canEditMedia = Boolean(adminToken && savedMedia);
-  const canInsertImage = id === 'new' || canEditMedia;
+  const canInsertImage = !protectedTableArticle && (id === 'new' || canEditMedia);
   const canEditHeading = Boolean(adminToken && editorialSnapshot?.id === id);
 
   const ref = useRef<ReactQuill & { editor: QuillEditor }>(null);
@@ -305,6 +309,8 @@ const PostPage: React.FC = () => {
             : null,
         ]);
         if (controller.signal.aborted) return;
+        setProtectedTableArticle(hasUnsupportedTables(data.result.markup));
+        setTableDraft(null);
         const cover = existingCover(data.result.imageUrl);
         const media = capabilities?.existingArticleMedia === true
           ? hydrateArticleMedia(data.result.markup, data.result.imageUrl, data.result.updatedAt)
@@ -459,6 +465,55 @@ const PostPage: React.FC = () => {
     lastEditorCaret.current = insertion.caret;
     toast.success(formattedBlock ? 'Image inserted before the formatted block' : 'Image inserted into article');
   };
+
+  const saveTable = (table: ArticleTable) => {
+    const editor = ref.current?.editor;
+    if (!editor || !tableDraft || protectedTableArticle) return;
+    const target = tableDraft.target;
+    const blot = target && editor.root.contains(target) ? Quill.find(target) : null;
+    if (target && !blot) {
+      toast.error('This table is no longer in the article. Open the table editor again.');
+      return;
+    }
+    let index = blot ? editor.getIndex(blot)
+      : Math.min(lastEditorCaret.current ?? editor.getLength() - 1, editor.getLength() - 1);
+    if (!blot) {
+      const [line, offset] = editor.getLine(index);
+      // Keep a formatted list together instead of inserting between its items.
+      if (editor.getFormat(index, 0).list) {
+        index -= offset;
+        while (index > 0 && editor.getFormat(index - 1, 0).list) {
+          const [, previousOffset] = editor.getLine(index - 1);
+          index -= previousOffset + 1;
+        }
+      } else if (line && editor.getLength() > 1) {
+        index += line.length() - offset;
+      }
+    }
+    const ops: NonNullable<EditorDelta['ops']> = [
+      ...(index ? [{ retain: index }] : []),
+      ...(blot ? [{ delete: 1 }] : []),
+      { insert: { [tableFormat]: table } },
+      ...(!blot && index === editor.getLength() ? [{ insert: '\n' }] : []),
+    ];
+    const history = editor.getModule('history');
+    history?.cutoff();
+    editor.updateContents(new Delta(ops), 'user');
+    history?.cutoff();
+    editor.setSelection(Math.min(index + 1, editor.getLength() - 1), 0, 'silent');
+    lastEditorCaret.current = index + 1;
+    setTableDraft(null);
+  };
+
+  const openTableAt = (selection: string) => {
+    const editor = ref.current?.editor;
+    const nodes = editor?.root.querySelectorAll(articleTableSelector);
+    const node = nodes?.item(Number(selection));
+    const table = node && readArticleTable(node);
+    const blot = node && Quill.find(node);
+    if (table && node && blot) setTableDraft({ target: node, existing: table });
+  };
+  const tableCount = (text.match(/class="ql-article-table"/g) ?? []).length;
 
   const modules = useMemo(
     () => ({
@@ -642,13 +697,32 @@ const PostPage: React.FC = () => {
                 </small>
               </div>
             )}
+            {protectedTableArticle ? (
+              <p role="note">Body editing is disabled for this article to preserve its legacy table. You can still update the article metadata.</p>
+            ) : (
+              <div className="inline-image-controls">
+                <button type="button" className="inline-image-action" disabled={isLoadingPost}
+                  onClick={() => setTableDraft({})}>Insert Table into Article</button>
+                {tableCount > 0 && (
+                  <select aria-label="Edit an existing article table" value="" onChange={e => openTableAt(e.target.value)}>
+                    <option value="" disabled>Edit a table…</option>
+                    {Array.from({ length: tableCount }, (_, index) => <option key={index} value={index}>Table {index + 1}</option>)}
+                  </select>
+                )}
+              </div>
+            )}
+            {tableDraft && <ArticleTableEditor key={tableDraft.target?.outerHTML ?? 'new'} initial={tableDraft.existing}
+              onSave={saveTable} onCancel={() => setTableDraft(null)} />}
             <ReactQuill
               modules={modules}
               ref={ref}
               id="text"
               className="textarea"
               placeholder="Enter your text here..."
-              onChange={(value) => formik.setFieldValue('text', value)}
+              readOnly={protectedTableArticle}
+              onChange={(value) => {
+                if (!protectedTableArticle) formik.setFieldValue('text', value);
+              }}
               onChangeSelection={(range) => {
                 if (range) lastEditorCaret.current = range.index;
               }}
