@@ -131,6 +131,10 @@ const PostPage: React.FC = () => {
     onSubmit: async (values, { resetForm }) => {
       try {
         if (!id) return;
+        if (tableDraft) {
+          toast.error('Insert the table or cancel its draft before saving the article.');
+          return;
+        }
         if (id === 'new') {
           const data = new FormData();
           const supported = values.slug
@@ -541,7 +545,7 @@ const PostPage: React.FC = () => {
       </Header>
       <PostContent>
         <form onSubmit={formik.handleSubmit}>
-          <button type="submit" className="submit" disabled={formik.isSubmitting || isLoadingPost}>
+          <button type="submit" className="submit" disabled={formik.isSubmitting || isLoadingPost || Boolean(tableDraft)}>
             {id === 'new' ? 'Submit' : 'Update Post'}
           </button>
           {id === 'new' && (
