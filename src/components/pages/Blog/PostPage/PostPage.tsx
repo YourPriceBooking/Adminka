@@ -16,7 +16,7 @@ import { BlogContainer, Header } from '../BlogPage/Blog.styled';
 import { PostContent } from './PostPage.styled';
 import ModalAddLater from './ModalAddLater/ModalAddLater';
 import {
-  existingCover, hydrateArticleMedia, prepareArticleMedia, supportsExistingArticleMedia, type ExistingMedia,
+  existingCover, hydrateArticleMedia, prepareArticleMedia, type ExistingMedia,
 } from './existingArticleMedia';
 import { getArticleMediaGatewayPath, saveArticleMedia } from './articleMediaGateway';
 import ImageUploadModal from './ImageUploadModal/ImageUploadModal';
@@ -76,6 +76,11 @@ type EditablePost = {
   updatedAt?: unknown;
 };
 
+type EditorialSnapshot = Pick<FormikType, 'title' | 'description' | 'heading' | 'author' | 'text'> & {
+  revision: string;
+  id: string;
+};
+
 type CountryResponse = {
   code: number;
   status: string;
@@ -84,6 +89,7 @@ type CountryResponse = {
 
 const PostPage: React.FC = () => {
   const [canUseCustomSlug, setCanUseCustomSlug] = useState(false);
+  const [editorialSnapshot, setEditorialSnapshot] = useState<EditorialSnapshot | null>(null);
   const [savedMedia, setSavedMedia] = useState<ExistingMedia | null>(null);
   const [coverPreview, setCoverPreview] = useState<ReturnType<typeof existingCover>>(null);
   const [isLoadingPost, setIsLoadingPost] = useState(false);
@@ -99,6 +105,7 @@ const PostPage: React.FC = () => {
   const adminToken = useAppSelector(selectEmailSlice);
   const canEditMedia = Boolean(adminToken && savedMedia);
   const canInsertImage = id === 'new' || canEditMedia;
+  const canEditHeading = Boolean(adminToken && editorialSnapshot?.id === id);
 
   const ref = useRef<ReactQuill & { editor: QuillEditor }>(null);
   const lastEditorCaret = useRef<number | null>(null);
@@ -162,6 +169,12 @@ const PostPage: React.FC = () => {
             markup: values.text,
           };
           if (isLoadingPost) return;
+          const editorial = canEditHeading ? editorialSnapshot : null;
+          const headingChanged = editorial && editorial.heading !== values.heading;
+          if (headingChanged && (!values.heading.trim() || values.heading.trim().length > 300 ||
+              /[\r\n]/.test(values.heading))) {
+            throw new Error('Enter an article headline of 1 to 300 characters. Your draft is still here.');
+          }
           const prepared = savedMedia
             ? prepareArticleMedia(
               values.text,
@@ -175,9 +188,26 @@ const PostPage: React.FC = () => {
             prepared.data.append('title', data.title);
             prepared.data.append('author', data.author);
             prepared.data.append('description', data.description);
+            if (headingChanged) prepared.data.append('heading', values.heading.trim());
             await saveArticleMedia(id, prepared.data, adminToken);
+          } else if (editorial && adminToken &&
+              (headingChanged || editorial.title !== values.title || editorial.description !== values.description)) {
+            const form = new FormData();
+            form.append('mode', 'editorial');
+            form.append('revision', editorial.revision);
+            if (editorial.title !== values.title) form.append('title', values.title);
+            if (editorial.description !== values.description) form.append('description', values.description);
+            if (headingChanged) form.append('heading', values.heading.trim());
+            if (editorial.author !== values.author) form.append('author', values.author);
+            if (editorial.text !== values.text) form.append('markup', prepared.markup);
+            await saveArticleMedia(id, form, adminToken);
           } else {
-            await axios.patch(`${blogBaseUrl}/post/update-post/${id}`, { ...data, markup: prepared.markup });
+            const { title, description, author } = data;
+            const response = await axios.patch(`${blogBaseUrl}/post/update-post/${id}`,
+              { title, description, author, markup: prepared.markup });
+            if (response.data?.status !== 'success' || response.data?.code !== 200) {
+              throw new Error('The server did not confirm the article save. Your draft is still here.');
+            }
           }
           toast.success('Post Updated');
         }
@@ -194,7 +224,7 @@ const PostPage: React.FC = () => {
           }
         } else if (axios.isAxiosError(err)) {
           console.error('Response:', err.response?.data);
-          if (id !== 'new' && savedMedia && err.response?.status === 409) {
+          if (id !== 'new' && (savedMedia || editorialSnapshot) && err.response?.status === 409) {
             toast.error('This article changed on the server. Your draft is still here. Copy your changes before reloading.');
           } else {
             const message: unknown = err.response?.data?.message;
@@ -261,17 +291,36 @@ const PostPage: React.FC = () => {
     const fetchBlog = async () => {
       setIsLoadingPost(true);
       try {
-        const [{ data }, mediaAvailable] = await Promise.all([
-          axios.get<{ result: EditablePost }>(`${blogBaseUrl}/post/get-by-url/?articleUrl=${post?.articleUrl}`, { signal: controller.signal }),
+        const [{ data }, capabilities] = await Promise.all([
+          axios.get<{ result: EditablePost }>(`${blogBaseUrl}/post/get-by-url/`, {
+            params: { articleUrl: post.articleUrl },
+            signal: controller.signal,
+          }),
           adminToken && getArticleMediaGatewayPath()
-            ? supportsExistingArticleMedia(blogBaseUrl, controller.signal)
-            : false,
+            ? fetch(`${blogBaseUrl}/post/capabilities`, { cache: 'no-store', signal: controller.signal })
+              .then(async (response) => response.ok
+                ? await response.json() as { existingArticleMedia?: boolean; existingArticleEditorial?: boolean }
+                : null)
+              .catch(() => null)
+            : null,
         ]);
         if (controller.signal.aborted) return;
         const cover = existingCover(data.result.imageUrl);
-        const media = mediaAvailable
+        const media = capabilities?.existingArticleMedia === true
           ? hydrateArticleMedia(data.result.markup, data.result.imageUrl, data.result.updatedAt)
           : null;
+        const revision = typeof data.result.updatedAt === 'string' ? data.result.updatedAt : '';
+        const timestamp = new Date(revision);
+        setEditorialSnapshot(capabilities?.existingArticleEditorial === true && Number.isFinite(timestamp.getTime()) &&
+          timestamp.toISOString() === revision ? {
+            title: data.result.title,
+            description: data.result.description,
+            heading: data.result.heading ?? '',
+            author: data.result.author,
+            text: media?.markup ?? data.result.markup,
+            revision,
+            id,
+          } : null);
         setSavedMedia(media);
         setCoverPreview(cover);
         formik.setValues({
@@ -280,7 +329,7 @@ const PostPage: React.FC = () => {
           author: data.result.author,
           text: media?.markup ?? data.result.markup,
           description: data.result.description,
-          heading: data.result.heading,
+          heading: data.result.heading ?? '',
           country: data.result.country || '',
           mainImage: null,
           mainImageAlt: cover?.alt ?? '',
@@ -456,7 +505,7 @@ const PostPage: React.FC = () => {
 
           <div className="title">
             <div className="input-group prefix">
-              <span className="input-group-addon">Title</span>
+              <span className="input-group-addon">SEO title</span>
               <input id="title" type="text" onChange={formik.handleChange} value={title} />
             </div>
             <div className="input-group prefix">
@@ -473,7 +522,7 @@ const PostPage: React.FC = () => {
             </div>
 
             <div className="input-group prefix">
-              <span className="input-group-addon">Description</span>
+              <span className="input-group-addon">SEO description</span>
               <input
                 id="description"
                 className="smallInput"
@@ -485,16 +534,23 @@ const PostPage: React.FC = () => {
             </div>
 
             <div className="input-group prefix">
-              <span className="input-group-addon">H1 heading</span>
+              <span className="input-group-addon">Article headline (H1)</span>
               <input
                 id="heading"
                 className="smallInput"
                 type="text"
-                disabled={id !== 'new'}
+                readOnly={id !== 'new' && !canEditHeading}
                 onChange={formik.handleChange}
                 value={heading}
               />
             </div>
+
+            {id !== 'new' && (
+              <div className="input-group prefix">
+                <label className="input-group-addon" htmlFor="existing-article-url">Permanent article URL</label>
+                <input id="existing-article-url" className="smallInput" type="text" value={post.articleUrl} readOnly />
+              </div>
+            )}
 
             <div className="input-group prefix">
               <span className="input-group-addon">Category</span>
