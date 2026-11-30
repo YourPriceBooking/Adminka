@@ -69,7 +69,7 @@ type EditablePost = {
   title: string;
   author: string;
   description: string;
-  heading: string;
+  heading?: string | null;
   country?: string;
   markup: string;
   imageUrl?: unknown;
