@@ -473,7 +473,7 @@ const PostPage: React.FC = () => {
   const saveTable = (table: ArticleTable) => {
     const editor = ref.current?.editor;
     if (!editor || !tableDraft || protectedTableArticle) return;
-    const target = tableDraft.target;
+    const { target } = tableDraft;
     const blot = target && editor.root.contains(target) ? Quill.find(target) : null;
     if (target && !blot) {
       toast.error('This table is no longer in the article. Open the table editor again.');
@@ -513,9 +513,10 @@ const PostPage: React.FC = () => {
     const editor = ref.current?.editor;
     const nodes = editor?.root.querySelectorAll(articleTableSelector);
     const node = nodes?.item(Number(selection));
-    const table = node && readArticleTable(node);
-    const blot = node && Quill.find(node);
-    if (table && node && blot) setTableDraft({ target: node, existing: table });
+    if (!node) return;
+    const table = readArticleTable(node);
+    const blot = Quill.find(node);
+    if (table && blot) setTableDraft({ target: node, existing: table });
   };
   const tableCount = (text.match(/class="ql-article-table"/g) ?? []).length;
 
