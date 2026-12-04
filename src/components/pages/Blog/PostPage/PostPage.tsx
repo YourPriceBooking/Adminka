@@ -199,7 +199,8 @@ const PostPage: React.FC = () => {
             if (headingChanged) prepared.data.append('heading', values.heading.trim());
             await saveArticleMedia(id, prepared.data, adminToken);
           } else if (editorial && adminToken &&
-              (headingChanged || editorial.title !== values.title || editorial.description !== values.description)) {
+              (headingChanged || editorial.title !== values.title || editorial.description !== values.description ||
+                editorial.author !== values.author || editorial.text !== values.text)) {
             const form = new FormData();
             form.append('mode', 'editorial');
             form.append('revision', editorial.revision);
