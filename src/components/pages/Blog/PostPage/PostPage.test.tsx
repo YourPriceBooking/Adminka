@@ -152,8 +152,8 @@ const savedPost = {
   ],
 };
 
-async function renderPublishedPost(existingArticleMedia: boolean) {
-  const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ existingArticleMedia }) });
+async function renderPublishedPost(existingArticleMedia: boolean, existingArticleEditorial = false) {
+  const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ existingArticleMedia, existingArticleEditorial }) });
   const oldFetch = global.fetch;
   global.fetch = fetchMock;
   http.get.mockImplementation(async (url: string) => ({
@@ -238,6 +238,26 @@ test('text-only save uses the legacy endpoint and keeps the original inline sour
   const [route, body] = http.patch.mock.calls[0];
   expect(route).toBe('https://blog.example.test/post/update-post/existing');
   expect(body).toMatchObject({ markup: '<p>First changed</p><p><img src="blob:old"></p><p>Final</p>' });
+});
+
+test('body-only saves use the authenticated editorial gateway when advertised', async () => {
+  const container = await renderPublishedPost(true, true);
+  const editor = Quill.find(container.querySelector('.ql-container')!) as Quill;
+  act(() => { editor.insertText(5, ' changed', 'user'); });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Post' }));
+  await screen.findByText('Blog posts');
+
+  expect(http.patch).toHaveBeenCalledTimes(1);
+  const [route, body, options] = http.patch.mock.calls[0] as [string, FormData, { headers: { Authorization: string } }];
+  expect(route).toBe(`${gatewayPath}/existing`);
+  expect(options.headers.Authorization).toBe('Bearer admin-fixture');
+  expect(body.get('mode')).toBe('editorial');
+  expect(body.get('revision')).toBe(revision);
+  expect(body.get('markup')).toBe('<p>First changed</p><p><img src="blob:old"></p><p>Final</p>');
+  expect(body.has('media')).toBe(false);
+  expect(body.has('image')).toBe(false);
+  expect(body.has('heading')).toBe(false);
+  expect(body.has('articleUrl')).toBe(false);
 });
 
 test('published image editing is unavailable unless explicitly supported by the backend', async () => {
