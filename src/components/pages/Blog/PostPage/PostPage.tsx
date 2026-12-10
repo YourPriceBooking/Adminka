@@ -514,6 +514,7 @@ const PostPage: React.FC = () => {
     const nextCaret = Math.max(0, Math.min(index + 1, editor.getLength() - 1));
     editor.setSelection(nextCaret, 0, 'silent');
     lastEditorCaret.current = nextCaret;
+    return undefined;
   };
 
   const openTableAt = (selection: string) => {
