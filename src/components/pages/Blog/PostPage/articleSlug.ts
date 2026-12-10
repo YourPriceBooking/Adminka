@@ -12,7 +12,7 @@ export function articleSlugError(slug: string): string | undefined {
 
 export function customArticleUrl(category: string, slug: string): string | undefined {
   if (!slug || articleSlugError(slug)) return undefined;
-  const section = category.toLowerCase();
+  const section = category.toLowerCase() || 'home';
   if (section.match(slugPattern)?.[0] !== section) return undefined;
   return `${publicSite}/${section === 'home' ? '' : `${section}/`}${slug}`;
 }
@@ -32,7 +32,7 @@ export function appendArticleSlug(data: FormData, slug: string, category: string
   const error = articleSlugError(slug);
   if (error) throw new Error(error);
   const expectedUrl = customArticleUrl(category, slug);
-  if (!expectedUrl) throw new Error('Choose a category for the custom article link.');
+  if (!expectedUrl) throw new Error('Select a valid category for the custom article link.');
   data.append('slug', slug);
   return expectedUrl;
 }
