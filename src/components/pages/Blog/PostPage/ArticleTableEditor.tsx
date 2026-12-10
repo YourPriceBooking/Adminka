@@ -3,7 +3,7 @@ import { parseArticleTable, validateArticleTable, type ArticleTable } from './ar
 
 const ArticleTableEditor = ({ initial, onSave, onCancel }: {
   initial?: ArticleTable;
-  onSave: (table: ArticleTable) => void;
+  onSave: (table: ArticleTable) => string | void;
   onCancel: () => void;
 }) => {
   const id = useId();
@@ -19,6 +19,10 @@ const ArticleTableEditor = ({ initial, onSave, onCancel }: {
   const [input, setInput] = useState('');
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
+  const fieldset = useRef<HTMLFieldSetElement>(null);
+  const focusCell = (row: number, column: number) => {
+    fieldset.current?.querySelector<HTMLInputElement>(`[data-table-cell="${row}-${column}"]`)?.focus();
+  };
   const headers = columns.length;
   const paste = () => {
     const value = parseArticleTable(input, caption);
@@ -34,15 +38,30 @@ const ArticleTableEditor = ({ initial, onSave, onCancel }: {
   };
   const save = () => {
     const value = { caption: caption.trim(), rows: rows.map(({ cells }) => cells.map(cell => cell.trim())) };
-    if (!validateArticleTable(value)) {
-      setError('Enter all column headings. Use single-line cells and one to 149 data rows.');
+    const missingHeading = value.rows[0].findIndex(cell => !cell);
+    if (missingHeading !== -1) {
+      setError(`Column ${missingHeading + 1} needs a heading.`);
+      focusCell(0, missingHeading);
       return;
     }
-    onSave(value);
+    for (let row = 0; row < value.rows.length; row += 1) {
+      const column = value.rows[row].findIndex(cell => /[\t\r\n]/.test(cell));
+      if (column !== -1) {
+        const cell = row === 0 ? `Column ${column + 1} heading` : `Data row ${row}, column ${column + 1}`;
+        setError(`${cell} has a tab or line break. Enter one value per cell, or use Paste from spreadsheet.`);
+        focusCell(row, column);
+        return;
+      }
+    }
+    if (!validateArticleTable(value)) {
+      setError('Use 2 to 12 columns, 1 to 149 data rows, and no more than 1,000 characters per cell.');
+      return;
+    }
+    setError(onSave(value) ?? '');
   };
 
   return (
-    <fieldset className="article-table-editor" aria-describedby={`${id}-help`}>
+    <fieldset ref={fieldset} className="article-table-editor" aria-describedby={`${id}-help`}>
       <legend>{initial ? 'Edit article table' : 'Insert article table'}</legend>
       <label htmlFor={`${id}-caption`}>Caption (optional)</label>
       <input id={`${id}-caption`} value={caption} onChange={e => setCaption(e.target.value)} maxLength={200} />
@@ -51,9 +70,17 @@ const ArticleTableEditor = ({ initial, onSave, onCancel }: {
         {rows.map(({ key: rowKey, cells }, r) => (
           <div className="article-table-grid-row" key={rowKey} style={{ gridTemplateColumns: `repeat(${headers}, minmax(7rem, 1fr))` }}>
             {columns.map(({ key: columnKey }, c) => (
-              <input key={columnKey} aria-label={r === 0 ? `Column ${c + 1} heading` : `Data row ${r}, column ${c + 1}`}
-                value={cells[c]} maxLength={1000} onChange={event => {
+              <input key={columnKey} data-table-cell={`${r}-${c}`} aria-label={r === 0 ? `Column ${c + 1} heading` : `Data row ${r}, column ${c + 1}`}
+                value={cells[c]} maxLength={1000} onPaste={event => {
+                  const pasted = event.clipboardData.getData('text/plain');
+                  if (!pasted.includes('\t')) return;
+                  event.preventDefault();
+                  setInput(pasted);
+                  setImporting(true);
+                  setError('Pasted cells are ready to import. Choose Use pasted cells to replace the draft.');
+                }} onChange={event => {
                   const { value } = event.target;
+                  setError('');
                   setRows(current => current.map((each, x) => x === r
                     ? { ...each, cells: each.cells.map((old, y) => y === c ? value : old) } : each));
                 }} />

@@ -473,12 +473,13 @@ const PostPage: React.FC = () => {
 
   const saveTable = (table: ArticleTable) => {
     const editor = ref.current?.editor;
-    if (!editor || !tableDraft || protectedTableArticle) return;
+    if (!editor || !tableDraft || protectedTableArticle) {
+      return 'The article editor is not ready. Your table is still here; try again once the editor is ready.';
+    }
     const { target } = tableDraft;
     const blot = target && editor.root.contains(target) ? Quill.find(target) : null;
     if (target && !blot) {
-      toast.error('This table is no longer in the article. Open the table editor again.');
-      return;
+      return 'The original table is no longer in the article. Copy your changes before closing this panel.';
     }
     let index = blot ? editor.getIndex(blot)
       : Math.min(lastEditorCaret.current ?? editor.getLength() - 1, editor.getLength() - 1);
@@ -503,11 +504,16 @@ const PostPage: React.FC = () => {
     ];
     const history = editor.getModule('history');
     history?.cutoff();
-    editor.updateContents(new Delta(ops), 'user');
+    try {
+      editor.updateContents(new Delta(ops), 'user');
+    } catch {
+      return 'The article editor could not insert the table. Your table is still here.';
+    }
     history?.cutoff();
-    editor.setSelection(Math.min(index + 1, editor.getLength() - 1), 0, 'silent');
-    lastEditorCaret.current = index + 1;
     setTableDraft(null);
+    const nextCaret = Math.max(0, Math.min(index + 1, editor.getLength() - 1));
+    editor.setSelection(nextCaret, 0, 'silent');
+    lastEditorCaret.current = nextCaret;
   };
 
   const openTableAt = (selection: string) => {
@@ -618,11 +624,11 @@ const PostPage: React.FC = () => {
 
               <select disabled={id !== 'new'} id="country" onChange={formik.handleChange} value={country}>
                 {id === 'new' ? (
-                  <option value="not selected">Select a post category</option>
+                  <option value="">Home (no category)</option>
                 ) : (
                   <option>{country}</option>
                 )}
-                {allCategories.map((item: string) => (
+                {allCategories.filter(item => id !== 'new' || item.toLowerCase() !== 'home').map((item: string) => (
                   <option value={item} key={item} className="optionInput">
                     {item}
                   </option>
@@ -651,7 +657,7 @@ const PostPage: React.FC = () => {
               </div>
               <p id="article-slug-help" aria-live="polite" style={{ overflowWrap: 'anywhere' }}>
                 {slugError || slugPreview || (slug
-                  ? 'Choose a category to preview your link.'
+                  ? 'Select a valid article category.'
                   : 'Optional. Leave blank to generate the link from the article heading as usual.')}
               </p>
             </div>

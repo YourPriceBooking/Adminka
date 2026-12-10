@@ -313,3 +313,64 @@ test('an HTML response from the gateway does not confirm the save or clear the d
   expect(alt.value).toBe('Retained alt text');
   expect(screen.queryByText('Blog posts')).toBeNull();
 });
+
+
+test('new article inserts and reopens a pasted table between paragraphs, then submits its markup', async () => {
+  const { editor } = renderNewPost();
+  await act(async () => {
+    editor.clipboard.dangerouslyPasteHTML('<p>Before the table</p><p>After the table</p>', 'user');
+    editor.setSelection(5, 0, 'silent');
+    editor.blur();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Insert Table into Article' }));
+  const submit = screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Paste from spreadsheet' }));
+  fireEvent.change(screen.getByLabelText(/Paste table cells/), { target: { value: 'Expense\tCost\nBus\t€2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Use pasted cells' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Insert table', exact: true })); });
+  expect(screen.queryByText('Insert article table')).toBeNull();
+  expect(submit.disabled).toBe(false);
+  const table = editor.root.querySelector('.ql-article-table');
+  expect(table?.previousElementSibling?.textContent).toBe('Before the table');
+  expect(table?.nextElementSibling?.textContent).toBe('After the table');
+
+  fireEvent.change(screen.getByLabelText('Edit an existing article table'), { target: { value: '0' } });
+  expect((screen.getByLabelText('Data row 1, column 2') as HTMLInputElement).value).toBe('€2');
+  fireEvent.change(screen.getByLabelText('Data row 1, column 2'), { target: { value: '€3' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Apply table changes' })); });
+  expect(editor.root.querySelectorAll('table')).toHaveLength(1);
+  fireEvent.click(submit);
+  await waitFor(() => expect(http.post).toHaveBeenCalledTimes(1));
+  const data = http.post.mock.calls[0][1] as FormData;
+  expect(String(data.get('markup'))).toMatch(/Before the table.*<table>.*€3.*<\/table>.*After the table/);
+  expect(data.get('country')).toBe('');
+  expect(data.has('slug')).toBe(false);
+});
+
+
+test('switching back to Home previews and submits a root-level custom URL', async () => {
+  const previousFetch = global.fetch;
+  global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ customArticleSlug: true }) });
+  http.get.mockResolvedValue({ data: { country: [{ country: 'Canada' }], result: [] } });
+  const expectedUrl = 'https://www.thewandered.com/sample-home-route';
+  http.post.mockReset();
+  http.post.mockResolvedValue({ data: { data: { articleUrl: expectedUrl } } });
+  try {
+    renderNewPost();
+    const slug = await screen.findByLabelText('Custom article link');
+    const category = screen.getByRole('option', { name: 'Home (no category)' }).closest('select')!;
+    fireEvent.change(category, { target: { value: 'Canada' } });
+    fireEvent.change(slug, { target: { value: 'sample-home-route' } });
+    expect(screen.getByText('https://www.thewandered.com/canada/sample-home-route')).toBeTruthy();
+    fireEvent.change(category, { target: { value: '' } });
+    expect(screen.getByText(expectedUrl)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await screen.findByText('Blog posts');
+    const data = http.post.mock.calls[0][1] as FormData;
+    expect(data.get('country')).toBe('');
+    expect(data.get('slug')).toBe('sample-home-route');
+  } finally {
+    global.fetch = previousFetch;
+  }
+});

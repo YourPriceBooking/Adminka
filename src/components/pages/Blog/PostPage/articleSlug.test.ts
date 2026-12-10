@@ -16,7 +16,16 @@ describe('custom article link', () => {
     expect(data.get('slug')).toBe('kyiv-2026');
   });
 
-  it('rejects noncanonical, unsafe and overlong input as well as a missing category', () => {
+  it('keeps an empty category and uses a root-level custom URL for Home', () => {
+    const data = new FormData();
+    data.append('country', '');
+    expect(customArticleUrl('', 'road-trip')).toBe('https://www.thewandered.com/road-trip');
+    expect(appendArticleSlug(data, 'road-trip', '', true)).toBe('https://www.thewandered.com/road-trip');
+    expect(data.get('slug')).toBe('road-trip');
+    expect(data.get('country')).toBe('');
+  });
+
+  it('rejects noncanonical, unsafe and overlong input as well as an invalid category', () => {
     for (const invalid of ['a--b', 'A', '-test', 'test-', 'a/b', 'https://example.com', 'a?b', 'київ', ' example', 'example\n', 'a'.repeat(81)]) {
       expect(articleSlugError(invalid)).toBeDefined();
       const data = new FormData();
@@ -25,7 +34,7 @@ describe('custom article link', () => {
     }
     expect(articleSlugError('a'.repeat(80))).toBeUndefined();
     expect(customArticleUrl('not selected', 'test')).toBeUndefined();
-    expect(() => appendArticleSlug(new FormData(), 'test', '', true)).toThrow('Choose a category');
+    expect(() => appendArticleSlug(new FormData(), 'test', 'not selected', true)).toThrow('Select a valid category');
   });
 
   it('does not silently drop the custom slug when backend support is absent', () => {
