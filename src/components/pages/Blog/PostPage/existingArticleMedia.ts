@@ -9,6 +9,7 @@ type StoredImage = {
 
 export type ExistingMedia = {
   revision: string;
+  canRemoveInline: boolean;
   markup: string;
   cover: CoverContext & { url: string };
   inline: { src: string; originalSrc: string }[];
@@ -36,7 +37,7 @@ export function existingCover(images: unknown) {
   };
 }
 
-export function hydrateArticleMedia(markup: string, images: unknown, updatedAt: unknown): ExistingMedia | null {
+export function hydrateArticleMedia(markup: string, images: unknown, updatedAt: unknown, canRemoveInline: boolean): ExistingMedia | null {
   const cover = existingCover(images);
   if (!cover || !Array.isArray(images) || typeof updatedAt !== 'string') return null;
   const validPhotoUrl = (value: string) => {
@@ -62,15 +63,21 @@ export function hydrateArticleMedia(markup: string, images: unknown, updatedAt: 
     img.setAttribute('src', source.url);
   }
 
-  return { revision: updatedAt, cover, markup: template.innerHTML, inline };
+  return { revision: updatedAt, canRemoveInline, cover, markup: template.innerHTML, inline };
 }
 
-export async function supportsExistingArticleMedia(baseUrl: string, signal?: AbortSignal) {
+type ArticleCapabilities = {
+  existingArticleMedia?: boolean;
+  existingArticleEditorial?: boolean;
+  existingArticlePhotoRemoval?: boolean;
+};
+
+export async function getArticleCapabilities(baseUrl: string, signal?: AbortSignal): Promise<ArticleCapabilities | null> {
   try {
     const response = await fetch(`${baseUrl}/post/capabilities`, { cache: 'no-store', signal });
-    return response.ok && (await response.json())?.existingArticleMedia === true;
+    return response.ok ? await response.json() : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -98,26 +105,20 @@ export function prepareArticleMedia(
       throw new Error('An article image could not be matched to a saved or selected file. Undo the image change to save.');
     }
   });
-  if (saved.inline.some(asset => !seen.has(asset.src))) {
-    throw new Error('Removing existing article photos is not supported. Undo the removal to save.');
-  }
-
   if (files.length > 12 || inline.length > 50) {
     throw new Error('Add up to 12 files per save, with up to 50 photos in the article body.');
   }
-  if (files.length || cover.alt !== saved.cover.alt || cover.caption !== saved.cover.caption) {
+  const removed = saved.inline.flatMap((asset, index) => seen.has(asset.src) ? [] : [index + 1]);
+  const reordered = inline.some((asset, index) => 'existing' in asset && asset.existing !== index + 1);
+  if (files.length || removed.length || reordered || cover.alt !== saved.cover.alt || cover.caption !== saved.cover.caption) {
     const data = new FormData();
     data.append('markup', markup);
     data.append('revision', saved.revision);
-    data.append('media', JSON.stringify({ cover, inline }));
+    data.append('media', JSON.stringify(removed.length ? { cover, inline, removed } : { cover, inline }));
     files.forEach(file => data.append('image', file));
-    return { data };
+    return { data, removedCount: removed.length };
   }
 
-  // The legacy text endpoint cannot change the order of the stored image list.
-  if (inline.some((asset, i) => !('existing' in asset) || asset.existing !== i + 1)) {
-    throw new Error('Moving an existing photo on its own is not supported. Undo the move to save.');
-  }
   nodes.forEach((img, i) => img.setAttribute('src', saved.inline[i].originalSrc));
   return { markup: nodes.length ? template.innerHTML : markup };
 }

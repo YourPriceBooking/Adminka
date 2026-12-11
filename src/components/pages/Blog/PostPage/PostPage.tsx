@@ -16,7 +16,7 @@ import { BlogContainer, Header } from '../BlogPage/Blog.styled';
 import { PostContent } from './PostPage.styled';
 import ModalAddLater from './ModalAddLater/ModalAddLater';
 import {
-  existingCover, hydrateArticleMedia, prepareArticleMedia, type ExistingMedia,
+  existingCover, getArticleCapabilities, hydrateArticleMedia, prepareArticleMedia, type ExistingMedia,
 } from './existingArticleMedia';
 import { getArticleMediaGatewayPath, saveArticleMedia } from './articleMediaGateway';
 import ArticleTableEditor from './ArticleTableEditor';
@@ -193,6 +193,16 @@ const PostPage: React.FC = () => {
             : { markup: values.text };
           if (prepared.data) {
             if (!adminToken) throw new Error('Sign in again before saving article photos. Your draft is still here.');
+            if (prepared.removedCount) {
+              if (!savedMedia?.canRemoveInline &&
+                  (await getArticleCapabilities(blogBaseUrl))?.existingArticlePhotoRemoval !== true) {
+                throw new Error('The server cannot save photo removals yet. Your draft is still here. Try again after the Blog API update.');
+              }
+              const count = prepared.removedCount;
+              const question = `Remove ${count} published ${count === 1 ? 'photo' : 'photos'} from this article and save your changes?`;
+              // eslint-disable-next-line no-alert -- Let the editor cancel the removal before the request starts.
+              if (!window.confirm(question)) return;
+            }
             prepared.data.append('title', data.title);
             prepared.data.append('author', data.author);
             prepared.data.append('description', data.description);
@@ -306,11 +316,7 @@ const PostPage: React.FC = () => {
             signal: controller.signal,
           }),
           adminToken && getArticleMediaGatewayPath()
-            ? fetch(`${blogBaseUrl}/post/capabilities`, { cache: 'no-store', signal: controller.signal })
-              .then(async (response) => response.ok
-                ? await response.json() as { existingArticleMedia?: boolean; existingArticleEditorial?: boolean }
-                : null)
-              .catch(() => null)
+            ? getArticleCapabilities(blogBaseUrl, controller.signal)
             : null,
         ]);
         if (controller.signal.aborted) return;
@@ -318,7 +324,7 @@ const PostPage: React.FC = () => {
         setTableDraft(null);
         const cover = existingCover(data.result.imageUrl);
         const media = capabilities?.existingArticleMedia === true
-          ? hydrateArticleMedia(data.result.markup, data.result.imageUrl, data.result.updatedAt)
+          ? hydrateArticleMedia(data.result.markup, data.result.imageUrl, data.result.updatedAt, capabilities.existingArticlePhotoRemoval === true)
           : null;
         const revision = typeof data.result.updatedAt === 'string' ? data.result.updatedAt : '';
         const timestamp = new Date(revision);
@@ -733,8 +739,9 @@ const PostPage: React.FC = () => {
               className="textarea"
               placeholder="Enter your text here..."
               readOnly={protectedTableArticle}
-              onChange={(value) => {
-                if (!protectedTableArticle) formik.setFieldValue('text', value);
+              onChange={(value, _delta, source) => {
+                // Opening a published post can normalize its HTML. Only a user edit changes its saved body.
+                if (!protectedTableArticle && (id === 'new' || source === 'user')) formik.setFieldValue('text', value);
               }}
               onChangeSelection={(range) => {
                 if (range) lastEditorCaret.current = range.index;
