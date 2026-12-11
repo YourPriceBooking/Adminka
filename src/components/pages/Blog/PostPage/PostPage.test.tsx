@@ -14,6 +14,7 @@ const gatewayPath = '/admin-gateway/post/update-post-media';
 const originalGatewayPath = process.env.REACT_APP_BLOG_MEDIA_GATEWAY_PATH;
 
 afterEach(() => {
+  jest.restoreAllMocks();
   if (originalGatewayPath === undefined) delete process.env.REACT_APP_BLOG_MEDIA_GATEWAY_PATH;
   else process.env.REACT_APP_BLOG_MEDIA_GATEWAY_PATH = originalGatewayPath;
 });
@@ -152,12 +153,15 @@ const savedPost = {
   ],
 };
 
-async function renderPublishedPost(existingArticleMedia: boolean, existingArticleEditorial = false) {
-  const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ existingArticleMedia, existingArticleEditorial }) });
+async function renderPublishedPost(existingArticleMedia: boolean, existingArticleEditorial = false,
+  { removal = false, article = savedPost } = {}) {
+  const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({
+    existingArticleMedia, existingArticleEditorial, existingArticlePhotoRemoval: removal,
+  }) });
   const oldFetch = global.fetch;
   global.fetch = fetchMock;
   http.get.mockImplementation(async (url: string) => ({
-    data: url.includes('/post/get-by-url') ? { result: savedPost } : {
+    data: url.includes('/post/get-by-url') ? { result: article } : {
       country: [], result: [{ name: 'Writer' }],
     },
   }));
@@ -278,15 +282,86 @@ test('cover-only update is multipart without any new photos', async () => {
   expect(JSON.parse(String(body.get('media'))).cover).toEqual({ alt: 'Toronto skyline', caption: 'Old caption' });
 });
 
-test('saving cannot drop a previously published inline photo', async () => {
+test('an older API keeps the draft and an open editor can retry after the API update', async () => {
   const container = await renderPublishedPost(true);
+  const originalFetch = global.fetch;
+  const check = jest.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ existingArticleMedia: true }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ existingArticlePhotoRemoval: true }) });
+  global.fetch = check;
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
   const editor = Quill.find(container.querySelector('.ql-container')!) as Quill;
-  act(() => { editor.setText('No previous inline photo', 'user'); });
-  fireEvent.click(screen.getByRole('button', { name: 'Update Post' }));
-  await waitFor(() =>
-    expect((screen.getByRole('button', { name: 'Update Post' }) as HTMLButtonElement).disabled).toBe(false)
-  );
+  try {
+    act(() => { editor.setText('No previous inline photo', 'user'); });
+    const button = screen.getByRole('button', { name: 'Update Post' }) as HTMLButtonElement;
+    fireEvent.click(button);
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(http.patch).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(editor.getText()).toContain('No previous inline photo');
+    fireEvent.click(button);
+    await screen.findByText('Blog posts');
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String((http.patch.mock.calls[0][1] as FormData).get('media'))).removed).toEqual([1]);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('cancel keeps the draft, then confirming removes the named inline photo through the gateway', async () => {
+  const container = await renderPublishedPost(true, true, { removal: true });
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const editor = Quill.find(container.querySelector('.ql-container')!) as Quill;
+  act(() => { editor.setText('Keep my revised article', 'user'); });
+  const button = screen.getByRole('button', { name: 'Update Post' });
+  fireEvent.click(button);
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith('Remove 1 published photo from this article and save your changes?'));
   expect(http.patch).not.toHaveBeenCalled();
+  expect(editor.getText()).toContain('Keep my revised article');
+  fireEvent.click(button);
+  await screen.findByText('Blog posts');
+  expect(http.patch).toHaveBeenCalledTimes(1);
+  const [route, body, options] = http.patch.mock.calls[0] as [string, FormData, { headers: { Authorization: string } }];
+  expect(route).toBe(`${gatewayPath}/existing`);
+  expect(options.headers.Authorization).toBe('Bearer admin-fixture');
+  expect(body.get('revision')).toBe(revision);
+  expect(body.get('markup')).toContain('Keep my revised article');
+  expect(body.getAll('image')).toHaveLength(0);
+  expect(JSON.parse(String(body.get('media')))).toEqual({ cover: savedPost.imageUrl[0].context, inline: [], removed: [1] });
+});
+
+test('moving two existing images sends their new order without uploads or a removal prompt', async () => {
+  const second = 'https://res.cloudinary.com/second.webp';
+  const article = { ...savedPost, markup: savedPost.markup + `<p><img src="${second}"></p>`,
+    imageUrl: [...savedPost.imageUrl, { url: second, context: { alt: 'Second', caption: '' } }] };
+  const container = await renderPublishedPost(true, true, { removal: true, article });
+  const confirm = jest.spyOn(window, 'confirm');
+  const editor = Quill.find(container.querySelector('.ql-container')!) as Quill;
+  act(() => { editor.clipboard.dangerouslyPasteHTML(`<p><img src="${second}"></p><p><img src="${existingImageUrl}"></p>`, 'user'); });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Post' }));
+  await screen.findByText('Blog posts');
+  const [route, body] = http.patch.mock.calls[0] as [string, FormData];
+  expect(route).toBe(`${gatewayPath}/existing`);
+  expect(JSON.parse(String(body.get('media'))).inline).toEqual([{ existing: 2, src: second }, { existing: 1, src: existingImageUrl }]);
+  expect(body.has('image')).toBe(false);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+test('metadata-only edits do not publish Quill normalization or detach images', async () => {
+  const container = await renderPublishedPost(true, true, { removal: true });
+  const confirm = jest.spyOn(window, 'confirm');
+  const editor = Quill.find(container.querySelector('.ql-container')!) as Quill;
+  act(() => { editor.setText('Programmatic normalization', 'api'); });
+  fireEvent.change(container.querySelector('#title')!, { target: { value: 'New SEO title' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Post' }));
+  await screen.findByText('Blog posts');
+  const body = http.patch.mock.calls[0][1] as FormData;
+  expect(body.get('mode')).toBe('editorial');
+  expect(body.get('title')).toBe('New SEO title');
+  expect(body.has('markup')).toBe(false);
+  expect(body.has('media')).toBe(false);
+  expect(confirm).not.toHaveBeenCalled();
 });
 
 test('without a configured gateway, published photo controls stay hidden and normal save still works', async () => {
