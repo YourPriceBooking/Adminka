@@ -2,7 +2,12 @@ import styled from 'styled-components/macro';
 
 export const HeaderPost = styled.div``;
 
-export const PostContent = styled.div`
+export const PostContent = styled.fieldset`
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+
   & form {
     padding: 0.5rem;
 
@@ -28,6 +33,13 @@ export const PostContent = styled.div`
         background: rgb(154, 215, 160);
       }
     }
+  }
+
+  & .photo-count {
+    display: inline-block;
+    margin: 0 0 12px;
+    font-size: 14px;
+    color: #354939;
   }
 
   & .add-later-wrapper {

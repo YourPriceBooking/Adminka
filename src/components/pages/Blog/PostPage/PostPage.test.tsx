@@ -449,3 +449,84 @@ test('switching back to Home previews and submits a root-level custom URL', asyn
     global.fetch = previousFetch;
   }
 });
+
+test('pasting the body with all 30 original photos saves just the text, preserving image order', async () => {
+  const photos = Array.from({ length: 30 }, (_, i) => ({
+    url: 'https://res.cloudinary.com/demo/' + i + '.jpg',
+    context: { alt: 'Photo ' + i, caption: 'Caption ' + i },
+  }));
+  const markup = photos.map(p => '<p><img src="' + p.url + '"></p>').join('');
+  const article = { ...savedPost, markup, imageUrl: [savedPost.imageUrl[0], ...photos] };
+  const container = await renderPublishedPost(true, true, { removal: true, article });
+  const editor = Quill.find(container.querySelector('.ql-container')!) as Quill;
+  await act(async () => {
+    editor.clipboard.dangerouslyPasteHTML('<p>New text</p>' + markup, 'user');
+  });
+  expect(screen.getByRole('status').textContent).toContain('Body photos: 30 / 50 · New files: 0');
+  fireEvent.click(screen.getByRole('button', { name: 'Update Post' }));
+  await screen.findByText('Blog posts');
+  expect(http.patch).toHaveBeenCalledTimes(1);
+  const data = http.patch.mock.calls[0][1] as FormData;
+  expect(data.get('mode')).toBe('editorial');
+  expect(data.get('markup')).toBe('<p>New text</p>' + markup);
+  expect(data.has('image')).toBe(false);
+});
+
+test('a big edit survives both an old API and a failed batch, then saves from the same tab', async () => {
+  const container = await renderPublishedPost(true, true, { removal: true });
+  const editor = Quill.find(container.querySelector('.ql-container')!) as Quill;
+  let seq = 0;
+  URL.createObjectURL = jest.fn(() => { seq += 1; return 'blob:pick-' + seq; });
+  await act(async () => { editor.setText('Replacement text\n', 'user'); });
+  for (let i = 0; i < 13; i += 1) {
+    act(() => {
+      editor.setSelection(editor.getLength() - 1, 0, 'silent');
+      editor.blur();
+    });
+    fireEvent.click(screen.getByText('Insert Image into Article'));
+    const file = new File(['fixture'], i + '.webp', { type: 'image/webp' });
+    fireEvent.change(container.querySelector('#image-upload')!, { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText('Alt Text (Required) *'), { target: { value: 'Photo ' + i } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Insert Image', exact: true })); });
+  }
+  const originalFetch = global.fetch;
+  const capabilities = jest.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ existingArticleMedia: true }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ articlePhotoBatches: { batchSize: 12, maxInline: 100 } }) });
+  global.fetch = capabilities;
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const submit = screen.getByRole('button', { name: 'Update Post' }) as HTMLButtonElement;
+  try {
+    await act(async () => { fireEvent.click(submit); });
+    expect(capabilities).toHaveBeenCalledTimes(1);
+    expect(http.patch).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+
+    let interrupt: (reason: Error) => void = () => {};
+    http.patch.mockImplementationOnce(() => new Promise((_resolve, reject) => { interrupt = reject; }));
+    await act(async () => { fireEvent.click(submit); });
+    expect(screen.getByRole('status').textContent).toContain('Uploading batch 1 of 2');
+    expect(submit.disabled).toBe(true);
+    expect(editor.isEnabled()).toBe(false);
+    await act(async () => { interrupt(new Error('Interrupted')); });
+    expect(submit.disabled).toBe(false);
+    expect(editor.isEnabled()).toBe(true);
+    expect(screen.getByRole('status').textContent).toContain('Body photos: 13 / 100 · New files: 13');
+    expect(editor.root.querySelectorAll('img')).toHaveLength(13);
+
+    const batch = 'a'.repeat(64);
+    http.patch.mockResolvedValueOnce({ data: { status: 'success', code: 200, data: { batch } } });
+    http.patch.mockResolvedValueOnce({ data: { status: 'success', code: 200, data: { result: { _id: 'existing' } } } });
+    fireEvent.click(submit);
+    await screen.findByText('Blog posts');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Body photos after saving: 13.'));
+    expect(http.patch).toHaveBeenCalledTimes(3);
+    const final = http.patch.mock.calls[2][1] as FormData;
+    expect(final.getAll('image')).toHaveLength(1);
+    expect(JSON.parse(String(final.get('media')))).toMatchObject({ batches: [batch], removed: [1] });
+    expect(String(final.get('markup'))).toContain('Replacement text');
+  } finally {
+    global.fetch = originalFetch;
+  }
+}, 20000);
