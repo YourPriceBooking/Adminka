@@ -80,3 +80,19 @@ Ordinary article saves, new posts, and public reads are unchanged.
 Deploy and verify the gateway before merging the frontend (merging to
 `main` triggers deployment). Confirm in staging that an authorized save
 persists after reload and an unauthorized save is rejected.
+
+### Large photo edits on published articles
+
+Deploy Blog API support for `articlePhotoBatches` first. Check the capabilities
+response for `batchSize: 12` and `maxInline: 100` with existing article media enabled.
+The editor counts photos in the body separately from the cover and reuses saved
+URLs. New files still require **Insert Image into Article**, alt text and the
+existing 500 KB per-file limit. More than 12 new files use sequential requests
+through the same authenticated gateway. Only the last request includes the edit.
+A server without this capability keeps the earlier 12-file and 50-photo limits.
+
+On an isolated test article, replace 30 photos. Confirm removal once, check
+requests of 12, 12 and 6 files, then reopen and compare the cover, order,
+captions and URL. Interrupt a batch, check that the old post remains intact and
+retry from the same tab. A refresh discards unsaved local files. If the final
+response is lost, check the article in a separate tab before retrying.

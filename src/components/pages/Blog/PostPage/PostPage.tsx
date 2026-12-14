@@ -17,6 +17,7 @@ import { PostContent } from './PostPage.styled';
 import ModalAddLater from './ModalAddLater/ModalAddLater';
 import {
   existingCover, getArticleCapabilities, hydrateArticleMedia, prepareArticleMedia, type ExistingMedia,
+  LEGACY_INLINE_LIMIT, MAX_INLINE_PHOTOS, PHOTO_BATCH_SIZE, photoCounts, supportsPhotoBatches,
 } from './existingArticleMedia';
 import { getArticleMediaGatewayPath, saveArticleMedia } from './articleMediaGateway';
 import ArticleTableEditor from './ArticleTableEditor';
@@ -94,6 +95,8 @@ const PostPage: React.FC = () => {
   const [protectedTableArticle, setProtectedTableArticle] = useState(false);
   const [canUseCustomSlug, setCanUseCustomSlug] = useState(false);
   const [editorialSnapshot, setEditorialSnapshot] = useState<EditorialSnapshot | null>(null);
+  const [batchSupport, setBatchSupport] = useState(false);
+  const [photoProgress, setPhotoProgress] = useState('');
   const [savedMedia, setSavedMedia] = useState<ExistingMedia | null>(null);
   const [coverPreview, setCoverPreview] = useState<ReturnType<typeof existingCover>>(null);
   const [isLoadingPost, setIsLoadingPost] = useState(false);
@@ -193,6 +196,13 @@ const PostPage: React.FC = () => {
             : { markup: values.text };
           if (prepared.data) {
             if (!adminToken) throw new Error('Sign in again before saving article photos. Your draft is still here.');
+            if (prepared.requiresBatches && !batchSupport) {
+              // An editor opened before the API rollout can retry without losing its files.
+              if (!supportsPhotoBatches(await getArticleCapabilities(blogBaseUrl))) {
+                throw new Error(`Your draft has ${prepared.newCount} new files and ${prepared.totalCount} body photos. Could not confirm support for larger saves. Keep this tab open and retry after the Blog API update.`);
+              }
+              setBatchSupport(true);
+            }
             if (prepared.removedCount) {
               if (!savedMedia?.canRemoveInline &&
                   (await getArticleCapabilities(blogBaseUrl))?.existingArticlePhotoRemoval !== true) {
@@ -200,14 +210,17 @@ const PostPage: React.FC = () => {
               }
               const count = prepared.removedCount;
               const question = `Remove ${count} published ${count === 1 ? 'photo' : 'photos'} from this article and save your changes?`;
+              const summary = prepared.newCount
+                ? `\nNew files: ${prepared.newCount}. Body photos after saving: ${prepared.totalCount}. The cover stays in place.`
+                : '';
               // eslint-disable-next-line no-alert -- Let the editor cancel the removal before the request starts.
-              if (!window.confirm(question)) return;
+              if (!window.confirm(question + summary)) return;
             }
             prepared.data.append('title', data.title);
             prepared.data.append('author', data.author);
             prepared.data.append('description', data.description);
             if (headingChanged) prepared.data.append('heading', values.heading.trim());
-            await saveArticleMedia(id, prepared.data, adminToken);
+            await saveArticleMedia(id, prepared.data, adminToken, setPhotoProgress);
           } else if (editorial && adminToken &&
               (headingChanged || editorial.title !== values.title || editorial.description !== values.description ||
                 editorial.author !== values.author || editorial.text !== values.text)) {
@@ -255,6 +268,8 @@ const PostPage: React.FC = () => {
           toast.error('An unknown error occurred');
         }
         return;
+      } finally {
+        setPhotoProgress('');
       }
 
       resetForm();
@@ -264,6 +279,7 @@ const PostPage: React.FC = () => {
 
   const { title, slug, author, description, heading, country, text, mainImage } = formik.values;
 
+  const counts = useMemo(() => savedMedia ? photoCounts(text) : null, [savedMedia, text]);
   const slugError = articleSlugError(slug);
   const slugPreview = customArticleUrl(country, slug);
 
@@ -338,6 +354,7 @@ const PostPage: React.FC = () => {
             revision,
             id,
           } : null);
+        setBatchSupport(supportsPhotoBatches(capabilities));
         setSavedMedia(media);
         setCoverPreview(cover);
         formik.setValues({
@@ -379,6 +396,7 @@ const PostPage: React.FC = () => {
     };
 
     setSavedMedia(null);
+    setBatchSupport(false);
     setCoverPreview(null);
     if (id !== 'new') {
       fetchBlog();
@@ -558,11 +576,18 @@ const PostPage: React.FC = () => {
           <img src={backArrow} alt="arrow" onClick={handleClickToBackArrow} aria-hidden="true" />
         </div>
       </Header>
-      <PostContent>
+      <PostContent disabled={Boolean(photoProgress)}>
         <form onSubmit={formik.handleSubmit}>
           <button type="submit" className="submit" disabled={formik.isSubmitting || isLoadingPost || Boolean(tableDraft)}>
             {id === 'new' ? 'Submit' : 'Update Post'}
           </button>
+          {canEditMedia && counts && (
+            <span role="status" className="photo-count">
+              Body photos: {counts.total} / {batchSupport ? MAX_INLINE_PHOTOS : LEGACY_INLINE_LIMIT} · New files: {counts.added}
+              {!batchSupport && ` / ${PHOTO_BATCH_SIZE}`}
+              {photoProgress ? ` · ${photoProgress}` : (counts.added > PHOTO_BATCH_SIZE && batchSupport && ' · Automatic upload in batches')}
+            </span>
+          )}
           {id === 'new' && (
             <div className="add-later-wrapper">
               <button
@@ -738,7 +763,7 @@ const PostPage: React.FC = () => {
               id="text"
               className="textarea"
               placeholder="Enter your text here..."
-              readOnly={protectedTableArticle}
+              readOnly={protectedTableArticle || Boolean(photoProgress)}
               onChange={(value, _delta, source) => {
                 // Opening a published post can normalize its HTML. Only a user edit changes its saved body.
                 if (!protectedTableArticle && (id === 'new' || source === 'user')) formik.setFieldValue('text', value);
