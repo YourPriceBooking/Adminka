@@ -96,3 +96,22 @@ requests of 12, 12 and 6 files, then reopen and compare the cover, order,
 captions and URL. Interrupt a batch, check that the old post remains intact and
 retry from the same tab. A refresh discards unsaved local files. If the final
 response is lost, check the article in a separate tab before retrying.
+
+## Travel News
+
+The Travel News workspace at `/adminka/blog/travel-news` opens with the current
+Adminka session. The browser sends the existing bearer token only to
+`/adminka-api/blog/travel-news/desk` on its own origin. There is no additional
+editor password or client-side secret to configure.
+
+Deploy the Express Travel News service and its authenticated Adminka gateway
+before merging the frontend. Route both GET and POST to the gateway, excluding
+this exact path from SPA fallbacks, redirects and caches. The gateway must
+validate the active session and blog editing rights on every request, keep
+service credentials server-side, and forward JSON and HTTP statuses intact.
+
+In staging, open the workspace with a Blog editor. Create a draft from a
+verified source, edit, save, and reload to confirm persistence. Leave the
+mode on Manual during this check. A second editor saving an older revision
+must see a conflict (409) and retain their text. An expired session (401) or
+revoked access (403) must hide the workspace and prevent further edits.

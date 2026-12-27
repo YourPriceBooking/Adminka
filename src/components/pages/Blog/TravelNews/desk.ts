@@ -45,14 +45,27 @@ export type Action =
   | { action: 'publish'; id: string; reviewed?: true }
   | { action: 'save'; id: string; copy: Copy };
 
-const endpoint = 'https://www.thewandered.com/api/travel-news-desk';
+// Only the Adminka gateway may receive this credential.
+const endpoint = '/adminka-api/blog/travel-news/desk';
+
+export class DeskAccessError extends Error {
+  constructor(readonly status: 401 | 403) {
+    super(
+      status === 401
+        ? 'Your Adminka session has expired. Sign in again to open Travel News.'
+        : 'Your account does not have permission to edit Travel News.'
+    );
+  }
+}
 
 export async function requestDesk(
-  key: string,
+  adminToken: string | null,
   signal: AbortSignal,
   change?: Action & { revision: number }
 ): Promise<Desk> {
+  if (!adminToken?.trim()) throw new DeskAccessError(401);
   const response = await fetch(endpoint, {
+    mode: 'same-origin',
     method: change ? 'POST' : 'GET',
     credentials: 'omit',
     redirect: 'error',
@@ -60,11 +73,14 @@ export async function requestDesk(
     cache: 'no-store',
     signal,
     headers: {
-      Authorization: `Bearer ${key}`,
+      Authorization: `Bearer ${adminToken}`,
       ...(change && { 'Content-Type': 'application/json' }),
     },
     ...(change && { body: JSON.stringify(change) }),
   });
+  if (response.status === 401 || response.status === 403) {
+    throw new DeskAccessError(response.status);
+  }
   const data: (Desk & { error?: string }) | null = await response.json().catch(() => null);
   if (response.status === 409) {
     throw new Error(
@@ -75,12 +91,14 @@ export async function requestDesk(
     throw new Error(
       typeof data?.error === 'string'
         ? data.error
-        : 'The newsroom is unavailable. Check your editor key and try again.'
+        : 'The newsroom is unavailable. Check the connection and try again.'
     );
   }
   if (
     !data ||
     !Number.isSafeInteger(data.revision) ||
+    !['manual', 'draft', 'auto'].includes(data.mode) ||
+    typeof data.configured !== 'boolean' ||
     !Array.isArray(data.items) ||
     !Array.isArray(data.notices) ||
     !Array.isArray(data.events)

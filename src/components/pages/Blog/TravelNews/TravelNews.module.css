@@ -115,7 +115,7 @@
   padding: 0;
 }
 .bar,
-.login,
+.connection,
 .panel,
 .history,
 .columns aside {
@@ -125,18 +125,13 @@
   padding: 20px;
   border-radius: 12px;
 }
-.login {
+.connection {
   max-width: 440px;
   margin: 7vh auto;
   padding: 28px;
 }
-.login input {
-  margin-bottom: 16px;
-}
-.login p {
-  margin-top: 8px;
-}
-.login button {
+.connection button {
+  margin-top: 12px;
   width: 100%;
 }
 .bar {
@@ -156,7 +151,7 @@
 .source span,
 .editor p,
 .panel > p,
-.login p,
+.connection p,
 .history p {
   color: var(--muted);
   font-size: 14px;

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { useAppSelector } from 'App';
-import { haveAccess } from 'features/common';
+import { useAppDispatch, useAppSelector } from 'App';
+import { haveAccess, logout } from 'features/common';
+import { selectEmailSlice as selectAdminToken, setToken } from 'features/access/tokenSlice';
 import { CopyEditor } from './CopyEditor';
-import { requestDesk } from './desk';
+import { DeskAccessError, requestDesk } from './desk';
 import type { Action, Desk, Item, Mode, Notice } from './desk';
 import s from './TravelNews.module.css';
 
@@ -34,6 +35,9 @@ const Source = ({ notice }: { notice: Notice }) => (
 );
 
 const Newsroom = () => {
+  const adminToken = useAppSelector(selectAdminToken);
+  const dispatch = useAppDispatch();
+  const [expired, setExpired] = useState(false);
   const [desk, setDesk] = useState<Desk>();
   const [viewVersion, setViewVersion] = useState(0);
   const [tab, setTab] = useState<Tab>('draft');
@@ -42,15 +46,8 @@ const Newsroom = () => {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const key = useRef('');
   const request = useRef<AbortController>();
 
-  function shutdown() {
-    request.current?.abort();
-    key.current = '';
-  }
-
-  useEffect(() => () => shutdown(), []);
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -59,16 +56,9 @@ const Newsroom = () => {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  function lock() {
-    if (dirty && !discard()) return;
-    shutdown();
-    setDesk(undefined);
-    setSelected('');
-    setTab('draft');
-    setDirty(false);
-    setError('');
-    setMessage('');
-    setPending(false);
+  function signInAgain() {
+    dispatch(setToken(null));
+    dispatch(logout());
   }
 
   function select(next: Tab, id = '') {
@@ -80,59 +70,78 @@ const Newsroom = () => {
     setTab(next);
   }
 
-  async function run(action?: Action) {
-    if (pending || (dirty && !action && !discard())) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setPending(true);
-    setError('');
-    setMessage('');
-    try {
-      const next = await requestDesk(
-        key.current,
-        controller.signal,
-        action && desk ? { ...action, revision: desk.revision } : undefined
-      );
-      if (controller.signal.aborted) return;
-      setDesk(next);
-      setViewVersion(version => version + 1);
-      setDirty(false);
-      if (action && action.action !== 'mode') {
-        const item = next.items.find(row =>
-          action.action === 'create' ? row.notice.id === action.id : row.id === action.id
-        );
-        if (item) {
-          setTab(item.status);
-          setSelected(item.id);
+  const load = useCallback(
+    async (action?: Action & { revision: number }, refresh = false) => {
+      const controller = new AbortController();
+      request.current = controller;
+      setPending(true);
+      setError('');
+      setMessage('');
+      try {
+        const next = await requestDesk(adminToken, controller.signal, action);
+        if (controller.signal.aborted) return;
+        setDesk(next);
+        setViewVersion(version => version + 1);
+        setDirty(false);
+        if (action && action.action !== 'mode') {
+          const item = next.items.find(row =>
+            action.action === 'create' ? row.notice.id === action.id : row.id === action.id
+          );
+          if (item) {
+            setTab(item.status);
+            setSelected(item.id);
+          }
+          setMessage(
+            {
+              create: 'Draft created.',
+              save: 'Draft saved.',
+              publish: 'Report published.',
+              withdraw: 'Report withdrawn.',
+              discard: 'Draft discarded.',
+            }[action.action]
+          );
+        } else if (action) {
+          setMessage('Publishing mode updated.');
+        } else if (refresh) {
+          setMessage('Newsroom refreshed.');
+        } else if (!next.items.some(item => item.status === 'draft')) {
+          setTab('source');
         }
-        setMessage(
-          {
-            create: 'Draft created.',
-            save: 'Draft saved.',
-            publish: 'Report published.',
-            withdraw: 'Report withdrawn.',
-            discard: 'Draft discarded.',
-          }[action.action]
-        );
-      } else if (action) {
-        setMessage('Publishing mode updated.');
-      } else if (desk) {
-        setMessage('Newsroom refreshed.');
-      } else if (!next.items.some(item => item.status === 'draft')) {
-        setTab('source');
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          if (err instanceof DeskAccessError) {
+            setDesk(undefined);
+            setDirty(false);
+            setExpired(err.status === 401);
+          }
+          setError(
+            err instanceof Error && !(err instanceof TypeError)
+              ? err.message
+              : 'Connection failed. Refresh to verify the latest state before trying again.'
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) setPending(false);
       }
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        if (!desk) key.current = '';
-        setError(
-          err instanceof Error && !(err instanceof TypeError)
-            ? err.message
-            : 'Connection failed. Refresh to verify the latest state before trying again.'
-        );
-      }
-    } finally {
-      if (!controller.signal.aborted) setPending(false);
-    }
+    },
+    [adminToken]
+  );
+
+  // Reset before paint if the authenticated account changes, even during a save.
+  useLayoutEffect(() => {
+    setDesk(undefined);
+    setDirty(false);
+    setExpired(false);
+    setSelected('');
+    setTab('draft');
+    load();
+    return () => request.current?.abort();
+  }, [load]);
+
+  function run(action?: Action) {
+    if (pending || (dirty && !action && !discard())) return;
+    if (action && !desk) return;
+    load(action && desk ? { ...action, revision: desk.revision } : undefined, Boolean(desk));
   }
 
   function changeMode(mode: Mode) {
@@ -199,46 +208,24 @@ const Newsroom = () => {
           <h1>Travel News</h1>
         </div>
         {desk && (
-          <div className={s.row}>
-            <button type="button" disabled={pending} onClick={() => run()}>
-              Refresh
-            </button>
-            <button type="button" onClick={lock}>
-              Lock desk
-            </button>
-          </div>
+          <button type="button" disabled={pending} onClick={() => run()}>
+            Refresh
+          </button>
         )}
       </header>
       {!desk ? (
-        <form
-          className={s.login}
-          onSubmit={e => {
-            e.preventDefault();
-            const input = e.currentTarget.elements.namedItem('editorKey') as HTMLInputElement;
-            key.current = input.value.trim();
-            input.value = '';
-            run();
-          }}
-        >
-          <h2>Open the news desk</h2>
-          <p>
-            Use your Travel News editor key. It stays in memory until you lock the desk or leave
-            this page.
-          </p>
-          <label htmlFor="editorKey">Editor key</label>
-          <input
-            id="editorKey"
-            name="editorKey"
-            type="password"
-            autoComplete="off"
-            required
-            disabled={pending}
-          />
-          <button type="submit" disabled={pending} className={s.primary}>
-            Open desk
-          </button>
+        <section className={s.connection} aria-label="Newsroom access">
           {feedback}
-        </form>
+          {!pending && (
+            <button
+              type="button"
+              className={s.primary}
+              onClick={expired ? signInAgain : () => run()}
+            >
+              {expired ? 'Sign in again' : 'Try again'}
+            </button>
+          )}
+        </section>
       ) : (
         <fieldset className={s.workspace} disabled={pending} aria-label="Newsroom">
           <div className={s.bar}>

@@ -1,11 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import TravelNews from './TravelNews';
 import type { Desk, Item } from './desk';
 
 let mockAccess = ['Blog'];
-jest.mock('App', () => ({ useAppSelector: () => mockAccess }));
-jest.mock('features/common', () => ({ haveAccess: jest.fn() }));
+let mockToken: string | null;
+const mockDispatch = jest.fn();
+jest.mock('App', () => ({
+  useAppSelector: (selector: (state: unknown) => unknown) =>
+    selector({ auth: { access: mockAccess }, enterToken: { token: mockToken } }),
+  useAppDispatch: () => mockDispatch,
+}));
 
 const notice = {
   id: 'nps-123',
@@ -49,10 +54,12 @@ const originalFetch = global.fetch;
 const http = jest.fn();
 beforeEach(() => {
   mockAccess = ['Blog'];
+  mockToken = 'adminka-fixture';
   global.fetch = http;
 });
 afterEach(() => {
   jest.restoreAllMocks();
+  mockDispatch.mockReset();
   http.mockReset();
   global.fetch = originalFetch;
 });
@@ -61,8 +68,8 @@ function reply(data: unknown, status = 200) {
   http.mockResolvedValueOnce({ ok: status === 200, status, json: async () => data });
 }
 
-function open() {
-  render(
+function newsroom() {
+  return (
     <MemoryRouter initialEntries={['/blog/travel-news']}>
       <Routes>
         <Route path="/blog/travel-news" element={<TravelNews />} />
@@ -74,39 +81,98 @@ function open() {
 
 async function login(state = desk) {
   reply(state);
-  open();
-  fireEvent.change(screen.getByLabelText('Editor key'), { target: { value: 'editor-fixture' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Open desk' }));
+  const view = render(newsroom());
   await screen.findByLabelText('Publishing mode');
+  return view;
 }
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 test('denies direct visits without Blog access and never contacts the API', () => {
   mockAccess = ['Finance'];
-  open();
+  render(newsroom());
   expect(screen.getByText('Menu')).toBeTruthy();
   expect(http).not.toHaveBeenCalled();
 });
 
-test('uses an isolated key, locks the desk and clears the field', async () => {
+test('uses the signed-in account and only the same-origin gateway', async () => {
   mockAccess = ['all'];
   await login();
   expect(http).toHaveBeenCalledWith(
-    'https://www.thewandered.com/api/travel-news-desk',
+    '/adminka-api/blog/travel-news/desk',
     expect.objectContaining({
       credentials: 'omit',
+      mode: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
       method: 'GET',
-      headers: { Authorization: 'Bearer editor-fixture' },
+      headers: { Authorization: 'Bearer adminka-fixture' },
     })
   );
   expect(screen.getByText('Check opening hours.')).toBeTruthy();
   expect(screen.getByText('Sources (0)')).toBeTruthy();
-  click('Lock desk');
-  expect(screen.getByLabelText<HTMLInputElement>('Editor key').value).toBe('');
-  expect(screen.queryByLabelText('Publishing mode')).toBeNull();
+  expect(screen.queryByLabelText('Editor key')).toBeNull();
+  expect(screen.queryByText(/adminka-fixture/)).toBeNull();
+});
+
+test('a missing session requires a fresh sign-in without sending a request', async () => {
+  mockToken = null;
+  render(newsroom());
+  await screen.findByRole('alert');
+  expect(http).not.toHaveBeenCalled();
+  click('Sign in again');
+  expect(mockDispatch).toHaveBeenCalledWith({ type: 'auth/setToken', payload: null });
+  expect(mockDispatch).toHaveBeenCalledWith({ type: 'auth/logout' });
+});
+
+test.each([401, 403])(
+  'hides private data on %i and never falls back to another API',
+  async status => {
+    await login();
+    reply({ error: 'upstream text' }, status);
+    click('Refresh');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(status === 401 ? /session has expired/ : /permission/);
+    expect(screen.queryByText('Check opening hours.')).toBeNull();
+    expect(screen.queryByLabelText('Publishing mode')).toBeNull();
+    expect(http).toHaveBeenCalledTimes(2);
+  }
+);
+
+test('a late response cannot restore private content after an account change', async () => {
+  const view = await login();
+  let finish: () => void = () => {};
+  http.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = () => resolve({ ok: true, status: 200, json: async () => desk });
+      })
+  );
+  click('Refresh');
+  expect(screen.getByText('Working…')).toBeTruthy();
+  const request = http.mock.calls[1][1] as RequestInit;
+  mockToken = 'other-account';
+  reply({ ...desk, items: [] });
+  view.rerender(newsroom());
+  expect(request.signal?.aborted).toBe(true);
+  expect(screen.queryByText('Check opening hours.')).toBeNull();
+  await screen.findByText('Drafts (0)');
+  expect(http.mock.calls[2][1].headers.Authorization).toBe('Bearer other-account');
+  await act(async () => {
+    finish();
+    await Promise.resolve();
+  });
+  expect(screen.queryByText('Check opening hours.')).toBeNull();
+});
+
+test('a missing gateway returning the SPA can be retried without accepting an HTML success', async () => {
+  http.mockResolvedValueOnce({ ok: true, status: 200, json: async () => JSON.parse('<html>') });
+  render(newsroom());
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Unexpected response/);
+  reply(desk);
+  click('Try again');
+  await screen.findByLabelText('Publishing mode');
+  expect(http).toHaveBeenCalledTimes(2);
 });
 
 test('confirms auto publishing before changing modes, never touches existing drafts', async () => {
@@ -123,6 +189,15 @@ test('confirms auto publishing before changing modes, never touches existing dra
   change();
   await screen.findByText('Publishing mode updated.');
   expect(confirm).toHaveBeenCalledTimes(2);
+  expect(http).toHaveBeenLastCalledWith(
+    '/adminka-api/blog/travel-news/desk',
+    expect.objectContaining({
+      method: 'POST',
+      mode: 'same-origin',
+      redirect: 'error',
+      headers: { Authorization: 'Bearer adminka-fixture', 'Content-Type': 'application/json' },
+    })
+  );
   expect(JSON.parse(String(http.mock.calls[1][1].body))).toEqual({
     action: 'mode',
     revision: 21,
