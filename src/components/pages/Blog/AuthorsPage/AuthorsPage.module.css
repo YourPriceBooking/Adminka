@@ -102,6 +102,12 @@
   gap: 18%;
 }
 
+.headerNews {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .inputAuthors {
   display: flex;
   width: 321px;

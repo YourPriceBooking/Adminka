@@ -11,6 +11,7 @@ export const VerificationCabinetPage = lazy(() => import('./VerificationCabinetP
 export const AdminPageAccess = lazy(() => import('./AdminPageAccess'));
 export const FinancePage = lazy(() => import('./FinancePage'));
 export const Blog = lazy(() => import('./Blog'));
+export const TravelNews = lazy(() => import('components/pages/Blog/TravelNews/TravelNews'));
 export const Authors = lazy(() => import('./Authors'));
 export const VideoBlog = lazy(() => import('./VideoBlog'));
 export const VideoPostAdd = lazy(() => import('./VideoPostAdd'));

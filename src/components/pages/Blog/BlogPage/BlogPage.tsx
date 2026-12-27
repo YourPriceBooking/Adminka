@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAppDispatch, useAppSelector } from 'App';
+import { haveAccess } from 'features/common';
 import { getAllPosts } from 'features/blog/blogSelector';
 import { useNavigate } from 'react-router-dom';
 import { fetchBlogPosts } from 'features/blog/blogOperation';
@@ -15,6 +16,7 @@ export const BlogPage = () => {
   const navigate = useNavigate();
 
   const posts = useAppSelector(getAllPosts);
+  const access = useAppSelector(haveAccess);
 
   useEffect(() => {
     dispatch(fetchBlogPosts());
@@ -28,13 +30,20 @@ export const BlogPage = () => {
 
   return (
     <BlogContainer>
-      <Header className={classes.headerBlog}>
+      <Header className={classes.headerNews}>
         <div>
           <Button type="navigate" onClick={() => navigate(`/blog/post/new`)}>
             Add New
           </Button>
           <p>PUBLICATIONS</p>
         </div>
+        {(access.includes('Blog') || access.includes('all')) && (
+          <div>
+            <Button type="navigate" onClick={() => navigate('/blog/travel-news')}>
+              Travel News
+            </Button>
+          </div>
+        )}
         <div>
           <Button type="navigate" onClick={() => navigate(`/blog/post/authors`)}>
             Authors

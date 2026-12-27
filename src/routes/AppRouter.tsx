@@ -12,6 +12,7 @@ const {
   statistics,
   finance,
   blog,
+  travelNews,
   authors,
   authorsadd,
   videoblog,
@@ -49,6 +50,7 @@ export const AppRouter = () => (
         <Route path={registerModal.path} element={<registerModal.element />} />
         <Route path={finance.path} element={<finance.element />} />
         <Route path={blog.path} element={<blog.element />} />
+        <Route path={travelNews.path} element={<travelNews.element />} />
         <Route path={authors.path} element={<authors.element />} />
         <Route path={authorsadd.path} element={<authorsadd.element />} />
         <Route path={videoblog.path} element={<videoblog.element />} />
