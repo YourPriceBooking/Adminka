@@ -12,6 +12,7 @@ import {
   StatisticPage,
   FinancePage,
   Blog,
+  TravelNews,
   Authors,
   AuthorsAdd,
   VideoBlog,
@@ -50,6 +51,7 @@ export const routes = {
     element: AdminPageAccess,
   },
   blog: { path: '/blog', name: 'Blog', element: Blog },
+  travelNews: { path: '/blog/travel-news', name: 'Travel News', element: TravelNews },
   authors: { path: '/blog/post/authors', name: 'Authors', element: Authors },
   videoblog: { path: '/blog/video-blog', name: 'VideoBlog', element: VideoBlog },
   videopostadd: {

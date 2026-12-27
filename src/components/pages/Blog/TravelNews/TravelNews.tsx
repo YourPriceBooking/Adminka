@@ -1,0 +1,424 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, Navigate } from 'react-router-dom';
+import { useAppSelector } from 'App';
+import { haveAccess } from 'features/common';
+import { CopyEditor } from './CopyEditor';
+import { requestDesk } from './desk';
+import type { Action, Desk, Item, Mode, Notice } from './desk';
+import s from './TravelNews.module.css';
+
+const modes = {
+  manual: 'Choose a verified notice and write a report.',
+  draft: 'New reports wait in Drafts for editorial approval.',
+  auto: 'Eligible new reports go live after automated checks. Existing drafts stay private.',
+};
+const tabs = { draft: 'Drafts', published: 'Published', withdrawn: 'Withdrawn', source: 'Sources' };
+type Tab = keyof typeof tabs;
+const dateTime = (value: string) =>
+  new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const confirmChange = (prompt: string) => window.confirm(prompt);
+const discard = () => confirmChange('Discard unsaved text?');
+const canEdit = (access: string[]) => access.includes('Blog') || access.includes('all');
+
+const Source = ({ notice }: { notice: Notice }) => (
+  <div className={s.source}>
+    <span>
+      {notice.publisher} · {notice.date} · {notice.category}
+    </span>
+    {notice.href.startsWith('https://') && (
+      <a href={notice.href} target="_blank" rel="noopener noreferrer">
+        {notice.title} ↗
+      </a>
+    )}
+  </div>
+);
+
+const Newsroom = () => {
+  const [desk, setDesk] = useState<Desk>();
+  const [viewVersion, setViewVersion] = useState(0);
+  const [tab, setTab] = useState<Tab>('draft');
+  const [selected, setSelected] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const key = useRef('');
+  const request = useRef<AbortController>();
+
+  function shutdown() {
+    request.current?.abort();
+    key.current = '';
+  }
+
+  useEffect(() => () => shutdown(), []);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    if (dirty) window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  function lock() {
+    if (dirty && !discard()) return;
+    shutdown();
+    setDesk(undefined);
+    setSelected('');
+    setTab('draft');
+    setDirty(false);
+    setError('');
+    setMessage('');
+    setPending(false);
+  }
+
+  function select(next: Tab, id = '') {
+    if (dirty && !discard()) return;
+    setDirty(false);
+    setError('');
+    setMessage('');
+    setSelected(id);
+    setTab(next);
+  }
+
+  async function run(action?: Action) {
+    if (pending || (dirty && !action && !discard())) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setError('');
+    setMessage('');
+    try {
+      const next = await requestDesk(
+        key.current,
+        controller.signal,
+        action && desk ? { ...action, revision: desk.revision } : undefined
+      );
+      if (controller.signal.aborted) return;
+      setDesk(next);
+      setViewVersion(version => version + 1);
+      setDirty(false);
+      if (action && action.action !== 'mode') {
+        const item = next.items.find(row =>
+          action.action === 'create' ? row.notice.id === action.id : row.id === action.id
+        );
+        if (item) {
+          setTab(item.status);
+          setSelected(item.id);
+        }
+        setMessage(
+          {
+            create: 'Draft created.',
+            save: 'Draft saved.',
+            publish: 'Report published.',
+            withdraw: 'Report withdrawn.',
+            discard: 'Draft discarded.',
+          }[action.action]
+        );
+      } else if (action) {
+        setMessage('Publishing mode updated.');
+      } else if (desk) {
+        setMessage('Newsroom refreshed.');
+      } else if (!next.items.some(item => item.status === 'draft')) {
+        setTab('source');
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        if (!desk) key.current = '';
+        setError(
+          err instanceof Error && !(err instanceof TypeError)
+            ? err.message
+            : 'Connection failed. Refresh to verify the latest state before trying again.'
+        );
+      }
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  function changeMode(mode: Mode) {
+    if (
+      mode === 'auto' &&
+      !confirmChange('Publish eligible new reports automatically without individual approval?')
+    )
+      return;
+    run({ action: 'mode', mode });
+  }
+
+  const items = desk?.items ?? [];
+  const notices =
+    desk?.notices.filter(notice => !items.some(item => item.notice.id === notice.id)) ?? [];
+  const rows: (Item | Notice)[] =
+    tab === 'source' ? notices : items.filter(item => item.status === tab);
+  const row = rows.find(entry => entry.id === selected) ?? (rows.length ? rows[0] : undefined);
+  const story = row && 'notice' in row ? row : undefined;
+  const notice = row && ('notice' in row ? row.notice : row);
+  const feedback = (
+    <div className={s.feedback}>
+      {error && (
+        <p role="alert" className={s.warning}>
+          {error}
+        </p>
+      )}
+      <p role="status">{pending ? 'Working…' : message}</p>
+    </div>
+  );
+
+  function publish(item: Item) {
+    const question = item.published
+      ? 'I have checked the original source and dates. Republish this corrected report with its original publication date?'
+      : 'Publish this report on The Wandered now?';
+    if (confirmChange(question)) {
+      run({ action: 'publish', id: item.id, ...(item.published ? { reviewed: true } : {}) });
+    }
+  }
+
+  function withdraw(item: Item) {
+    if (confirmChange('Remove this report from the live site and archive?')) {
+      run({ action: 'withdraw', id: item.id });
+    }
+  }
+
+  function discardDraft(item: Item) {
+    if (confirmChange('Permanently discard this unpublished draft? This cannot be undone.')) {
+      run({ action: 'discard', id: item.id });
+    }
+  }
+
+  return (
+    <div className={s.desk}>
+      <header className={s.header}>
+        <div>
+          <Link
+            to="/blog"
+            onClick={e => {
+              if (dirty && !discard()) e.preventDefault();
+            }}
+          >
+            ← Blog
+          </Link>
+          <h1>Travel News</h1>
+        </div>
+        {desk && (
+          <div className={s.row}>
+            <button type="button" disabled={pending} onClick={() => run()}>
+              Refresh
+            </button>
+            <button type="button" onClick={lock}>
+              Lock desk
+            </button>
+          </div>
+        )}
+      </header>
+      {!desk ? (
+        <form
+          className={s.login}
+          onSubmit={e => {
+            e.preventDefault();
+            const input = e.currentTarget.elements.namedItem('editorKey') as HTMLInputElement;
+            key.current = input.value.trim();
+            input.value = '';
+            run();
+          }}
+        >
+          <h2>Open the news desk</h2>
+          <p>
+            Use your Travel News editor key. It stays in memory until you lock the desk or leave
+            this page.
+          </p>
+          <label htmlFor="editorKey">Editor key</label>
+          <input
+            id="editorKey"
+            name="editorKey"
+            type="password"
+            autoComplete="off"
+            required
+            disabled={pending}
+          />
+          <button type="submit" disabled={pending} className={s.primary}>
+            Open desk
+          </button>
+          {feedback}
+        </form>
+      ) : (
+        <fieldset className={s.workspace} disabled={pending} aria-label="Newsroom">
+          <div className={s.bar}>
+            <div>
+              <label htmlFor="mode">Publishing mode</label>
+              <select
+                id="mode"
+                value={desk.mode}
+                disabled={dirty}
+                onChange={e => changeMode(e.target.value as Mode)}
+              >
+                <option value="manual">Manual</option>
+                <option value="draft" disabled={!desk.configured}>
+                  Draft
+                </option>
+                <option value="auto" disabled={!desk.configured}>
+                  Auto Publish
+                </option>
+              </select>
+            </div>
+            <div>
+              <p>{modes[desk.mode]}</p>
+              {!desk.configured && (
+                <p className={s.warning}>AI is not configured. Manual editing is available.</p>
+              )}
+              <p>Last source scan · {desk.lastScan ? dateTime(desk.lastScan) : 'No scan yet'}</p>
+            </div>
+          </div>
+          {feedback}
+          <div className={s.columns}>
+            <aside>
+              <div className={s.filters}>
+                {(Object.keys(tabs) as Tab[]).map(filter => (
+                  <button
+                    type="button"
+                    key={filter}
+                    aria-pressed={filter === tab}
+                    onClick={() => {
+                      if (filter !== tab) select(filter);
+                    }}
+                  >
+                    {tabs[filter]} (
+                    {filter === 'source'
+                      ? notices.length
+                      : items.filter(item => item.status === filter).length}
+                    )
+                  </button>
+                ))}
+              </div>
+              <div className={s.list}>
+                {rows.map(entry => {
+                  const source = 'notice' in entry ? entry.notice : entry;
+                  return (
+                    <button
+                      type="button"
+                      key={entry.id}
+                      aria-pressed={row?.id === entry.id}
+                      onClick={() => {
+                        if (row?.id !== entry.id) select(tab, entry.id);
+                      }}
+                    >
+                      <span>
+                        {source.publisher} · {source.date}
+                      </span>
+                      <strong>{('copy' in entry && entry.copy?.title) || source.title}</strong>
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+            <section className={s.panel}>
+              {notice ? (
+                <Source notice={notice} />
+              ) : (
+                <p>
+                  {tab === 'source'
+                    ? 'No unused notices. Check again after the next scan.'
+                    : 'Nothing here yet. Choose Sources to start a report.'}
+                </p>
+              )}
+              {notice && !story && (
+                <button
+                  className={s.primary}
+                  type="button"
+                  onClick={() => run({ action: 'create', id: notice.id })}
+                >
+                  Create draft
+                </button>
+              )}
+              {story && (
+                <>
+                  <p>
+                    {story.aiDrafted ? 'Drafted with AI' : 'Manual'} · Updated{' '}
+                    {dateTime(story.updatedAt)} · Feed through {story.through} (New York)
+                    {story.published && (
+                      <>
+                        {' '}
+                        · Published {story.published}
+                        {story.autoPublished && ' automatically'}
+                      </>
+                    )}
+                  </p>
+                  {story.reason && <p className={s.warning}>{story.reason}</p>}
+                  {story.status === 'published' ? (
+                    <>
+                      <h2>{story.copy?.title}</h2>
+                      <p>{story.copy?.summary}</p>
+                      <div className={s.row}>
+                        <a
+                          href={`https://www.thewandered.com/travel-news/${encodeURIComponent(
+                            story.id
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          View report ↗
+                        </a>
+                        <button type="button" className={s.danger} onClick={() => withdraw(story)}>
+                          Withdraw
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <CopyEditor
+                        key={`${story.id}-${viewVersion}`}
+                        item={story}
+                        dirty={dirty}
+                        onDirty={setDirty}
+                        onSave={copy => run({ action: 'save', id: story.id, copy })}
+                      />
+                      {story.status === 'draft' && (
+                        <div className={s.row}>
+                          {story.copy && (
+                            <button
+                              className={s.primary}
+                              type="button"
+                              disabled={dirty}
+                              onClick={() => publish(story)}
+                            >
+                              {story.published
+                                ? 'Republish corrected report'
+                                : 'Publish saved draft'}
+                            </button>
+                          )}
+                          {!story.published && (
+                            <button
+                              className={s.danger}
+                              type="button"
+                              disabled={dirty}
+                              onClick={() => discardDraft(story)}
+                            >
+                              Discard draft
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </section>
+          </div>
+          <details className={s.history}>
+            <summary>Activity log ({desk.events.length})</summary>
+            {desk.events.map(event => (
+              <p key={JSON.stringify([event.at, event.action, event.id])}>
+                {dateTime(event.at)} · {event.action} {event.id}
+              </p>
+            ))}
+          </details>
+        </fieldset>
+      )}
+    </div>
+  );
+};
+
+const TravelNews = () => {
+  const access = useAppSelector(haveAccess);
+  return canEdit(access) ? <Newsroom /> : <Navigate to="/menu" replace />;
+};
+
+export default TravelNews;

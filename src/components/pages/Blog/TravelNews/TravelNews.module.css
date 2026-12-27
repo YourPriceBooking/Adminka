@@ -1,0 +1,269 @@
+.desk {
+  --green: #19563d;
+  --line: #d6dfd9;
+  --muted: #53695f;
+  max-width: 1220px;
+  min-height: 100vh;
+  margin: auto;
+  padding: clamp(12px, 3vw, 40px);
+  background: #f6f8f5;
+  color: #1a3228;
+  font-family: Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.desk h1 {
+  font-family: Georgia, serif;
+  font-size: clamp(26px, 4vw, 36px);
+  line-height: 1.25;
+}
+
+.desk h2 {
+  font-size: 22px;
+  line-height: 1.25;
+}
+.desk a {
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.desk a:hover {
+  color: #983e18;
+}
+.desk label {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  margin: 12px 0 4px;
+}
+.desk input,
+.desk select,
+.desk textarea,
+.desk button {
+  border: 1px solid #b6c7bb;
+  border-radius: 7px;
+  padding: 9px 12px;
+  background: white;
+  color: inherit;
+  font: inherit;
+  min-height: 42px;
+}
+.desk input,
+.desk textarea {
+  width: 100%;
+  font-size: 16px;
+}
+.desk textarea {
+  resize: vertical;
+}
+.desk button {
+  font-weight: 500;
+  color: var(--green);
+}
+.desk button:hover:not(:disabled),
+.desk button[aria-pressed='true'] {
+  background: #e4f2e8;
+  border-color: var(--green);
+}
+.desk button.primary {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+.desk button.primary:hover:not(:disabled) {
+  background: #0b3824;
+}
+.desk button.danger {
+  color: #9a3020;
+  border-color: currentColor;
+}
+.desk button.danger:hover:not(:disabled) {
+  background: #fff2eb;
+}
+.desk :disabled:not(fieldset) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.desk :focus-visible {
+  outline: 3px solid #9a561b;
+  outline-offset: 2px;
+}
+.row,
+.header,
+.bar,
+.filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.header {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.header a {
+  display: inline-block;
+  margin-bottom: 4px;
+}
+.workspace {
+  min-width: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.bar,
+.login,
+.panel,
+.history,
+.columns aside {
+  min-width: 0;
+  background: #fff;
+  border: 1px solid var(--line);
+  padding: 20px;
+  border-radius: 12px;
+}
+.login {
+  max-width: 440px;
+  margin: 7vh auto;
+  padding: 28px;
+}
+.login input {
+  margin-bottom: 16px;
+}
+.login p {
+  margin-top: 8px;
+}
+.login button {
+  width: 100%;
+}
+.bar {
+  gap: 16px 24px;
+}
+.bar label {
+  margin-top: 0;
+}
+.bar select {
+  min-width: 165px;
+}
+.bar > div:last-child {
+  flex: 1 1 270px;
+}
+.bar p:last-child,
+.list span,
+.source span,
+.editor p,
+.panel > p,
+.login p,
+.history p {
+  color: var(--muted);
+  font-size: 14px;
+}
+.desk p.warning {
+  color: #8b3514;
+  background: #fff2df;
+  padding: 10px 12px;
+  border-radius: 6px;
+  margin-top: 8px;
+}
+.feedback {
+  position: sticky;
+  top: 4px;
+  z-index: 1;
+}
+.feedback [role='status']:not(:empty) {
+  padding: 8px 12px;
+  background: #e4f2e8;
+  border-radius: 6px;
+}
+.desk [role='status']:not(:empty) {
+  margin-top: 8px;
+  color: var(--green);
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(270px, 1fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+  margin: 16px 0;
+}
+.filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.filters button {
+  padding: 8px;
+  font-size: 14px;
+}
+.filters button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+}
+.filters button[aria-pressed='true']:hover:not(:disabled) {
+  background: #0b3824;
+}
+.list {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.list:not(:empty) {
+  margin-top: 12px;
+  padding: 4px;
+}
+.list button {
+  text-align: left;
+  width: 100%;
+  border: 1px solid transparent;
+  padding: 12px;
+  margin: 2px 0;
+  color: inherit;
+}
+.list span {
+  display: block;
+  font-weight: 400;
+  margin-bottom: 4px;
+}
+.source {
+  display: grid;
+  gap: 5px;
+  border-left: 3px solid var(--green);
+  padding: 3px 14px;
+}
+.source a {
+  font-size: 17px;
+}
+.panel > * + *,
+.section,
+.editor .row,
+.editor > button {
+  margin-top: 16px;
+}
+.section {
+  padding: 6px 14px 16px;
+  border-radius: 8px;
+  background: #f5f8f4;
+}
+.history summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.history p {
+  padding-top: 8px;
+}
+@media (max-width: 760px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list {
+    max-height: 26vh;
+  }
+  .bar,
+  .panel,
+  .history,
+  .columns aside {
+    padding: 14px;
+  }
+}
