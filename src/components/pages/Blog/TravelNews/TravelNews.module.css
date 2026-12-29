@@ -163,6 +163,16 @@
   border-radius: 6px;
   margin-top: 8px;
 }
+.check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin-bottom: 2px;
+}
+.check code {
+  font-size: 13px;
+}
 .feedback {
   position: sticky;
   top: 4px;
@@ -246,6 +256,8 @@
   font-weight: 500;
 }
 .history p {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
   padding-top: 8px;
 }
 @media (max-width: 760px) {

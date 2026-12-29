@@ -16,12 +16,19 @@ export type Copy = {
   sections: { heading: string; paragraphs: string[] }[];
 };
 
+export type Diagnostic = {
+  stage: string;
+  code: string;
+  retry: boolean;
+};
+
 export type Item = {
   id: string;
   status: 'draft' | 'published' | 'withdrawn';
   notice: Notice;
   copy: Copy | null;
   reason: string;
+  diagnostic?: Diagnostic;
   updatedAt: string;
   published?: string;
   through: string;
@@ -33,9 +40,15 @@ export type Desk = {
   revision: number;
   mode: Mode;
   configured: boolean;
+  quotaMetric?: 'autoPublished';
   items: Item[];
   notices: Notice[];
-  events: { at: string; action: string; id?: string }[];
+  events: {
+    at: string;
+    action: string;
+    id?: string;
+    diagnostic?: Diagnostic & { reason: string };
+  }[];
   lastScan: string | null;
 };
 

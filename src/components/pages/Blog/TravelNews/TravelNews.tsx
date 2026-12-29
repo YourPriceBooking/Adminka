@@ -5,7 +5,7 @@ import { haveAccess, logout } from 'features/common';
 import { selectEmailSlice as selectAdminToken, setToken } from 'features/access/tokenSlice';
 import { CopyEditor } from './CopyEditor';
 import { DeskAccessError, requestDesk } from './desk';
-import type { Action, Desk, Item, Mode, Notice } from './desk';
+import type { Action, Desk, Diagnostic, Item, Mode, Notice } from './desk';
 import s from './TravelNews.module.css';
 
 const modes = {
@@ -13,6 +13,29 @@ const modes = {
   draft: 'New reports wait in Drafts for editorial approval.',
   auto: 'Eligible new reports go live after automated checks. Existing drafts stay private.',
 };
+const stageNames = new Map([
+  ['source', 'Source check'],
+  ['writer', 'Article generation'],
+  ['facts', 'Fact check'],
+  ['review', 'Editorial review'],
+  ['publication', 'Publication'],
+  ['processing', 'Processing'],
+]);
+
+function draftLabel(story: Item) {
+  if (story.aiDrafted) return 'Drafted with AI';
+  if (!story.copy && (story.diagnostic || story.reason)) return 'Automation · No draft text';
+  return 'Manual';
+}
+
+const CheckDetails = ({ diagnostic }: { diagnostic: Diagnostic }) => (
+  <span className={s.check}>
+    <strong>{stageNames.get(diagnostic.stage) ?? 'Processing'}</strong>
+    {diagnostic.retry && <span>One-time retry</span>}
+    <code>{diagnostic.code}</code>
+  </span>
+);
+
 const tabs = { draft: 'Drafts', published: 'Published', withdrawn: 'Withdrawn', source: 'Sources' };
 type Tab = keyof typeof tabs;
 const dateTime = (value: string) =>
@@ -247,7 +270,22 @@ const Newsroom = () => {
               </select>
             </div>
             <div>
-              <p>{modes[desk.mode]}</p>
+              <p>
+                {desk.mode === 'auto' && desk.quotaMetric === 'autoPublished'
+                  ? 'Eligible reports go live after automated checks. Manually edited drafts stay private.'
+                  : modes[desk.mode]}
+              </p>
+              {desk.quotaMetric === 'autoPublished' && (
+                <p>
+                  Only automatic publications count toward the quota.{' '}
+                  {desk.mode !== 'manual' && (
+                    <>
+                      After a rule fix, a new scan may retry an affected automated draft once.
+                      Saving edits or changing modes prevents a retry.
+                    </>
+                  )}
+                </p>
+              )}
               {!desk.configured && (
                 <p className={s.warning}>AI is not configured. Manual editing is available.</p>
               )}
@@ -318,8 +356,8 @@ const Newsroom = () => {
               {story && (
                 <>
                   <p>
-                    {story.aiDrafted ? 'Drafted with AI' : 'Manual'} · Updated{' '}
-                    {dateTime(story.updatedAt)} · Feed through {story.through} (New York)
+                    {draftLabel(story)} · Updated {dateTime(story.updatedAt)} · Feed through{' '}
+                    {story.through} (New York)
                     {story.published && (
                       <>
                         {' '}
@@ -328,7 +366,12 @@ const Newsroom = () => {
                       </>
                     )}
                   </p>
-                  {story.reason && <p className={s.warning}>{story.reason}</p>}
+                  {story.reason && (
+                    <p className={s.warning}>
+                      {story.diagnostic && <CheckDetails diagnostic={story.diagnostic} />}
+                      {story.reason}
+                    </p>
+                  )}
                   {story.status === 'published' ? (
                     <>
                       <h2>{story.copy?.title}</h2>
@@ -394,6 +437,12 @@ const Newsroom = () => {
             {desk.events.map(event => (
               <p key={JSON.stringify([event.at, event.action, event.id])}>
                 {dateTime(event.at)} · {event.action} {event.id}
+                {event.diagnostic && (
+                  <>
+                    <CheckDetails diagnostic={event.diagnostic} />
+                    {event.diagnostic.reason}
+                  </>
+                )}
               </p>
             ))}
           </details>
