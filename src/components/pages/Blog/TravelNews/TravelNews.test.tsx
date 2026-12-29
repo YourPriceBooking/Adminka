@@ -115,6 +115,73 @@ test('uses the signed-in account and only the same-origin gateway', async () => 
   expect(screen.queryByText(/adminka-fixture/)).toBeNull();
 });
 
+test('explains a blocked source before writing and the publication quota', async () => {
+  const reason = 'Source text exceeds 33,000 characters after cleanup.';
+  await login({
+    ...desk,
+    mode: 'auto',
+    quotaMetric: 'autoPublished',
+    items: [
+      {
+        ...report,
+        aiDrafted: false,
+        copy: null,
+        reason,
+        diagnostic: { stage: 'source', code: 'source_too_long', retry: false },
+      },
+    ],
+  });
+  expect(screen.getByText(/Automation · No draft text/)).toBeTruthy();
+  expect(screen.getByText('Source check')).toBeTruthy();
+  expect(screen.getByText('source_too_long')).toBeTruthy();
+  expect(screen.getByText(reason)).toBeTruthy();
+  expect(screen.queryByText('One-time retry')).toBeNull();
+  expect(screen.queryByText('Publish saved draft')).toBeNull();
+  expect(screen.getByText(/Only automatic publications count toward the quota/)).toBeTruthy();
+  expect(screen.getByText(/Manually edited drafts stay private/)).toBeTruthy();
+  expect(screen.getByText(/Saving edits or changing modes prevents a retry/)).toBeTruthy();
+  expect(http).toHaveBeenCalledTimes(1);
+});
+
+test('shows the current fact check and keeps earlier reasons in the activity log', async () => {
+  const reason = 'Opening time 9:30 AM is missing from the source.';
+  const earlier = 'Missing paragraph in <b>Getting there</b>.';
+  await login({
+    ...desk,
+    mode: 'draft',
+    quotaMetric: 'autoPublished',
+    items: [{ ...report, reason, diagnostic: { stage: 'facts', code: 'time', retry: true } }],
+    events: [
+      {
+        at: report.updatedAt,
+        action: 'draft',
+        id: report.id,
+        diagnostic: { stage: 'writer', code: 'invalid_copy', retry: false, reason: earlier },
+      },
+    ],
+  });
+  expect(screen.getByText('Fact check')).toBeTruthy();
+  expect(screen.getByText('One-time retry')).toBeTruthy();
+  expect(screen.getByText(reason)).toBeTruthy();
+  expect(screen.getByText(/may retry an affected automated draft once/)).toBeTruthy();
+  fireEvent.click(screen.getByText('Activity log (1)'));
+  expect(screen.getByText('Article generation')).toBeTruthy();
+  expect(screen.getByText('invalid_copy')).toBeTruthy();
+  expect(screen.getByText(earlier, { exact: false })).toBeTruthy();
+});
+
+test('preserves manual drafts and old mode guidance without the new fields', async () => {
+  await login({
+    ...desk,
+    mode: 'auto',
+    items: [{ ...report, aiDrafted: false, copy: null, reason: '' }],
+  });
+  expect(screen.getByText(/Manual · Updated/)).toBeTruthy();
+  expect(screen.getByText(/Existing drafts stay private/)).toBeTruthy();
+  expect(screen.queryByText(/count toward the quota/)).toBeNull();
+  expect(screen.queryByText(/may retry/)).toBeNull();
+});
+
 test('a missing session requires a fresh sign-in without sending a request', async () => {
   mockToken = null;
   render(newsroom());
