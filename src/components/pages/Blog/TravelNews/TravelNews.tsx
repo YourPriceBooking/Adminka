@@ -14,6 +14,9 @@ const modes = {
   auto: 'Eligible new reports go live after automated checks. Existing drafts stay private.',
 };
 const stageNames = new Map([
+  ['selection', 'Story selection'],
+  ['preflight', 'Eligibility check'],
+  ['editor', 'Editor decision'],
   ['source', 'Source check'],
   ['writer', 'Article generation'],
   ['facts', 'Fact check'],
@@ -21,6 +24,38 @@ const stageNames = new Map([
   ['publication', 'Publication'],
   ['processing', 'Processing'],
 ]);
+
+// The worker decides what can happen next. A retry flag describes the past attempt.
+const nextSteps = new Map<string, [label: string, guidance: string]>([
+  [
+    'editor_review',
+    ['Editor review', 'Check the original source and revise the draft before publishing.'],
+  ],
+  ['check_next_scan', ['Next scan', 'Check the source again after the next scheduled scan.']],
+  ['retry_once', ['One retry allowed', 'The worker may retry once if the report still qualifies.']],
+  [
+    'verify_duplicate',
+    ['Possible duplicate', 'Compare existing coverage before publishing a separate report.'],
+  ],
+  ['wait_for_slot', ['Waiting for capacity', 'Check again when a publication slot is available.']],
+  [
+    'inspect_worker',
+    ['Technical issue', 'Ask the operator to inspect the worker log for this report.'],
+  ],
+  ['none', ['No action', 'No further action is due.']],
+  ['wait_for_result', ['In progress', 'Wait for processing to finish and refresh the newsroom.']],
+]);
+
+const draftStep = (item: Item) =>
+  item.status === 'draft' ? nextSteps.get(item.diagnostic?.next ?? '') : undefined;
+
+const NextStep = ({ guidance, historical }: { guidance?: string; historical?: boolean }) =>
+  guidance ? (
+    <span className={s.check}>
+      <strong>{historical ? 'Next step at the time' : 'Next step'}</strong>
+      <span>{guidance}</span>
+    </span>
+  ) : null;
 
 function draftLabel(story: Item) {
   if (story.aiDrafted) return 'Drafted with AI';
@@ -316,6 +351,7 @@ const Newsroom = () => {
               <div className={s.list}>
                 {rows.map(entry => {
                   const source = 'notice' in entry ? entry.notice : entry;
+                  const step = 'notice' in entry && draftStep(entry);
                   return (
                     <button
                       type="button"
@@ -329,6 +365,7 @@ const Newsroom = () => {
                         {source.publisher} · {source.date}
                       </span>
                       <strong>{('copy' in entry && entry.copy?.title) || source.title}</strong>
+                      {step && <span>{step[0]}</span>}
                     </button>
                   );
                 })}
@@ -366,10 +403,11 @@ const Newsroom = () => {
                       </>
                     )}
                   </p>
-                  {story.reason && (
+                  {(story.reason || story.diagnostic) && (
                     <p className={s.warning}>
                       {story.diagnostic && <CheckDetails diagnostic={story.diagnostic} />}
                       {story.reason}
+                      <NextStep guidance={draftStep(story)?.[1]} />
                     </p>
                   )}
                   {story.status === 'published' ? (
@@ -441,6 +479,10 @@ const Newsroom = () => {
                   <>
                     <CheckDetails diagnostic={event.diagnostic} />
                     {event.diagnostic.reason}
+                    <NextStep
+                      historical
+                      guidance={nextSteps.get(event.diagnostic.next ?? '')?.[1]}
+                    />
                   </>
                 )}
               </p>

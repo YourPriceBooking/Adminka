@@ -170,6 +170,113 @@ test('shows the current fact check and keeps earlier reasons in the activity log
   expect(screen.getByText(earlier, { exact: false })).toBeTruthy();
 });
 
+test.each([
+  [
+    'editor_review',
+    'Editor review',
+    'Check the original source and revise the draft before publishing.',
+  ],
+  ['check_next_scan', 'Next scan', 'Check the source again after the next scheduled scan.'],
+  ['retry_once', 'One retry allowed', 'The worker may retry once if the report still qualifies.'],
+  [
+    'verify_duplicate',
+    'Possible duplicate',
+    'Compare existing coverage before publishing a separate report.',
+  ],
+  ['wait_for_slot', 'Waiting for capacity', 'Check again when a publication slot is available.'],
+  [
+    'inspect_worker',
+    'Technical issue',
+    'Ask the operator to inspect the worker log for this report.',
+  ],
+  ['none', 'No action', 'No further action is due.'],
+  ['wait_for_result', 'In progress', 'Wait for processing to finish and refresh the newsroom.'],
+])('explains %s on a blank draft without triggering an action', async (next, label, advice) => {
+  await login({
+    ...desk,
+    mode: 'auto',
+    items: [
+      {
+        ...report,
+        copy: null,
+        aiDrafted: false,
+        reason: '',
+        diagnostic: { stage: 'processing', code: 'held', retry: false, next },
+      },
+    ],
+  });
+  expect(screen.getByRole('button', { name: new RegExp(label) })).toBeTruthy();
+  expect(screen.getByText('Next step')).toBeTruthy();
+  expect(screen.getByText(advice)).toBeTruthy();
+  expect(screen.queryByText('One-time retry')).toBeNull();
+  expect(screen.queryByText('Publish saved draft')).toBeNull();
+  expect(http).toHaveBeenCalledTimes(1);
+});
+
+test('routes sensitive subjects to the editor without presenting a generated report', async () => {
+  const reason = 'Sensitive subject. Check the official notice and conditions manually.';
+  await login({
+    ...desk,
+    items: [
+      {
+        ...report,
+        copy: null,
+        aiDrafted: false,
+        reason,
+        diagnostic: { stage: 'preflight', code: 'risk', retry: false, next: 'editor_review' },
+      },
+    ],
+  });
+  expect(screen.getByText('Eligibility check')).toBeTruthy();
+  expect(screen.getByText('risk')).toBeTruthy();
+  expect(screen.getByText(reason)).toBeTruthy();
+  expect(screen.getByText('Editor review')).toBeTruthy();
+  expect(screen.queryByText('Publish saved draft')).toBeNull();
+});
+
+test('keeps the original retry decision separate from the current editor handoff', async () => {
+  const diagnostic = { stage: 'facts', code: 'time', retry: true, next: 'editor_review' };
+  await login({
+    ...desk,
+    items: [{ ...report, diagnostic }],
+    events: [
+      {
+        at: report.updatedAt,
+        id: report.id,
+        action: 'draft',
+        diagnostic: { ...diagnostic, retry: false, next: 'retry_once', reason: 'Check the time.' },
+      },
+    ],
+  });
+  expect(screen.getByText('One-time retry')).toBeTruthy();
+  expect(screen.getByText(report.reason)).toBeTruthy();
+  expect(screen.getByText('Next step')).toBeTruthy();
+  expect(screen.getByText(/revise the draft/, { selector: 'section span' })).toBeTruthy();
+  fireEvent.click(screen.getByText('Activity log (1)'));
+  expect(screen.getByText('Next step at the time')).toBeTruthy();
+  expect(screen.getByText(/may retry once/, { selector: 'details span' })).toBeTruthy();
+  expect(screen.queryByText('One retry allowed')).toBeNull();
+  expect(http).toHaveBeenCalledTimes(1);
+});
+
+test('keeps the reason and code when the API sends an unknown next step', async () => {
+  const diagnostic = { stage: 'review', code: 'unsupported', retry: false, next: 'toString' };
+  await login({ ...desk, items: [{ ...report, diagnostic }] });
+  expect(screen.getByText(report.reason)).toBeTruthy();
+  expect(screen.getByText('unsupported')).toBeTruthy();
+  expect(screen.queryByText('Next step')).toBeNull();
+  expect(screen.queryByText('toString')).toBeNull();
+});
+
+test('does not turn an old retry decision into an instruction on a published report', async () => {
+  const diagnostic = { stage: 'source', code: 'unavailable', retry: false, next: 'retry_once' };
+  await login({ ...desk, items: [{ ...report, status: 'published', diagnostic }] });
+  click('Published (1)');
+  expect(screen.getByText(/View report/)).toBeTruthy();
+  expect(screen.queryByText('Next step')).toBeNull();
+  expect(screen.queryByText('One retry allowed')).toBeNull();
+});
+
 test('preserves manual drafts and old mode guidance without the new fields', async () => {
   await login({
     ...desk,
