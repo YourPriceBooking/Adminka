@@ -20,6 +20,7 @@ export type Diagnostic = {
   stage: string;
   code: string;
   retry: boolean;
+  next?: string;
 };
 
 export type Item = {
