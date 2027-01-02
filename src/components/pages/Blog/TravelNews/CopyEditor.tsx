@@ -46,7 +46,7 @@ export const CopyEditor = ({ item, dirty, onDirty, onSave }: Props) => {
       className={s.editor}
       onSubmit={event => {
         event.preventDefault();
-        if (dirty && count >= 120) onSave(copy);
+        if (dirty) onSave(copy);
       }}
     >
       <p>
@@ -158,8 +158,8 @@ export const CopyEditor = ({ item, dirty, onDirty, onSave }: Props) => {
         </button>
       )}
       <div className={s.row}>
-        <strong>{count} words · 120 minimum</strong>
-        <button type="submit" className={s.primary} disabled={!dirty || count < 120}>
+        <strong>{count} words</strong>
+        <button type="submit" className={s.primary} disabled={!dirty}>
           Save draft
         </button>
         {dirty && (
