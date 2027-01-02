@@ -274,3 +274,30 @@
     padding: 14px;
   }
 }
+
+.cover {
+  min-width: 0;
+  margin: 20px 0 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f5f8f4;
+}
+.cover legend {
+  padding: 0 6px;
+  font-weight: 600;
+  color: var(--green);
+}
+.cover .row,
+.cover figure,
+.cover p:not(:first-of-type) {
+  margin: 10px 0 0;
+}
+.cover figure { max-width: 480px; }
+.cover .liveCover { max-width: 360px; margin-bottom: 14px; }
+.cover figure > strong { display: block; margin-bottom: 6px; color: var(--green); }
+.cover img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.cover p,
+.cover figcaption { font-size: 14px; color: var(--muted); }
+.cover figcaption { margin-top: 6px; }
+.cover textarea[readonly] { background: #edf1eb; }

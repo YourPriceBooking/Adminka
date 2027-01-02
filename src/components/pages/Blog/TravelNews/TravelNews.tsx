@@ -3,9 +3,10 @@ import { Link, Navigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from 'App';
 import { haveAccess, logout } from 'features/common';
 import { selectEmailSlice as selectAdminToken, setToken } from 'features/access/tokenSlice';
+import { CoverPicker } from './CoverPicker';
 import { CopyEditor } from './CopyEditor';
-import { DeskAccessError, requestDesk } from './desk';
-import type { Action, Desk, Diagnostic, Item, Mode, Notice } from './desk';
+import { DeskAccessError, requestDesk, requestPhotos } from './desk';
+import type { Action, CoverOp, Desk, Diagnostic, Item, Mode, Notice } from './desk';
 import s from './TravelNews.module.css';
 
 const modes = {
@@ -13,6 +14,19 @@ const modes = {
   draft: 'New reports wait in Drafts for editorial approval.',
   auto: 'Eligible new reports go live after automated checks. Existing drafts stay private.',
 };
+const blockNames = new Map([
+  ['risk', 'Safety risk · Editorial review required'],
+  ['technical', 'Technical limitation'],
+  ['evidence', 'Additional evidence needed'],
+  ['duplicate', 'Possible duplicate'],
+  ['editorial', 'Editorial decision'],
+]);
+const evidenceNames = new Map([
+  ['fresh_evidence_editor', 'New evidence available for editorial review'],
+  ['fresh_evidence_recheck', 'New evidence available for another check'],
+  ['awaiting_evidence', 'Waiting for new evidence'],
+  ['check_source', 'Source needs checking'],
+]);
 const stageNames = new Map([
   ['selection', 'Story selection'],
   ['preflight', 'Eligibility check'],
@@ -47,7 +61,7 @@ const nextSteps = new Map<string, [label: string, guidance: string]>([
 ]);
 
 const draftStep = (item: Item) =>
-  item.status === 'draft' ? nextSteps.get(item.diagnostic?.next ?? '') : undefined;
+  item.status === 'draft' ? nextSteps.get(item.activeReview?.next ?? item.diagnostic?.next ?? '') : undefined;
 
 const NextStep = ({ guidance, historical }: { guidance?: string; historical?: boolean }) =>
   guidance ? (
@@ -75,8 +89,19 @@ const tabs = { draft: 'Drafts', published: 'Published', withdrawn: 'Withdrawn', 
 type Tab = keyof typeof tabs;
 const dateTime = (value: string) =>
   new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const ActiveReview = ({ review }: { review: NonNullable<Item['activeReview']> }) => (
+  <span className={s.check}>
+    <strong>{evidenceNames.get(review.status) ?? 'Monitoring this notice'}</strong>
+    {review.checkedAt && Number.isFinite(Date.parse(review.checkedAt)) && (
+      <span>Checked <time dateTime={review.checkedAt}>{dateTime(review.checkedAt)}</time> (local)</span>
+    )}
+    {review.endAt && Number.isFinite(Date.parse(review.endAt)) && (
+      <span>Valid until <time dateTime={review.endAt}>{dateTime(review.endAt)}</time> (local)</span>
+    )}
+  </span>
+);
 const confirmChange = (prompt: string) => window.confirm(prompt);
-const discard = () => confirmChange('Discard unsaved text?');
+const discard = () => confirmChange('Discard unsaved text or photo changes?');
 const canEdit = (access: string[]) => access.includes('Blog') || access.includes('all');
 
 const Source = ({ notice }: { notice: Notice }) => (
@@ -101,6 +126,8 @@ const Newsroom = () => {
   const [tab, setTab] = useState<Tab>('draft');
   const [selected, setSelected] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [photoDirty, setPhotoDirty] = useState(false);
+  const unsaved = dirty || photoDirty;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -110,9 +137,9 @@ const Newsroom = () => {
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
-    if (dirty) window.addEventListener('beforeunload', warn);
+    if (unsaved) window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [unsaved]);
 
   function signInAgain() {
     dispatch(setToken(null));
@@ -120,8 +147,9 @@ const Newsroom = () => {
   }
 
   function select(next: Tab, id = '') {
-    if (dirty && !discard()) return;
+    if (unsaved && !discard()) return;
     setDirty(false);
+    setPhotoDirty(false);
     setError('');
     setMessage('');
     setSelected(id);
@@ -141,6 +169,7 @@ const Newsroom = () => {
         setDesk(next);
         setViewVersion(version => version + 1);
         setDirty(false);
+        setPhotoDirty(false);
         if (action && action.action !== 'mode') {
           const item = next.items.find(row =>
             action.action === 'create' ? row.notice.id === action.id : row.id === action.id
@@ -153,6 +182,9 @@ const Newsroom = () => {
             {
               create: 'Draft created.',
               save: 'Draft saved.',
+              confirmPhoto: item?.status === 'published'
+                ? 'Live cover updated. The report and its publication date are unchanged.'
+                : 'Photo confirmed. The draft remains private.',
               publish: 'Report published.',
               withdraw: 'Report withdrawn.',
               discard: 'Draft discarded.',
@@ -170,6 +202,7 @@ const Newsroom = () => {
           if (err instanceof DeskAccessError) {
             setDesk(undefined);
             setDirty(false);
+            setPhotoDirty(false);
             setExpired(err.status === 401);
           }
           setError(
@@ -189,6 +222,7 @@ const Newsroom = () => {
   useLayoutEffect(() => {
     setDesk(undefined);
     setDirty(false);
+    setPhotoDirty(false);
     setExpired(false);
     setSelected('');
     setTab('draft');
@@ -197,9 +231,34 @@ const Newsroom = () => {
   }, [load]);
 
   function run(action?: Action) {
-    if (pending || (dirty && !action && !discard())) return;
+    if (pending || (unsaved && !action && !discard())) return;
     if (action && !desk) return;
     load(action && desk ? { ...action, revision: desk.revision } : undefined, Boolean(desk));
+  }
+
+  async function preview(item: Item, op: CoverOp) {
+    if (!desk || pending || unsaved || item.status === 'withdrawn' || !item.copy) return undefined;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setMessage('');
+    setError('');
+    try {
+      const result = await requestPhotos(adminToken, controller.signal, item, desk.revision, op);
+      if (!controller.signal.aborted) return result;
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        if (err instanceof DeskAccessError) {
+          setDesk(undefined);
+          setExpired(err.status === 401);
+        }
+        setError(err instanceof Error && !(err instanceof TypeError)
+          ? err.message : 'The photo service is unavailable. Refresh the newsroom and try again.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+    return undefined;
   }
 
   function changeMode(mode: Mode) {
@@ -219,6 +278,18 @@ const Newsroom = () => {
   const row = rows.find(entry => entry.id === selected) ?? (rows.length ? rows[0] : undefined);
   const story = row && 'notice' in row ? row : undefined;
   const notice = row && ('notice' in row ? row.notice : row);
+  const cover = story && story.status !== 'withdrawn' && story.copy && (
+    <CoverPicker
+      key={`photo-${story.id}-${viewVersion}`}
+      item={story}
+      dirty={photoDirty}
+      disabled={dirty}
+      onDirty={setPhotoDirty}
+      preview={op => preview(story, op)}
+      confirm={action => run(action)}
+      ask={confirmChange}
+    />
+  );
   const feedback = (
     <div className={s.feedback}>
       {error && (
@@ -258,7 +329,7 @@ const Newsroom = () => {
           <Link
             to="/blog"
             onClick={e => {
-              if (dirty && !discard()) e.preventDefault();
+              if (unsaved && !discard()) e.preventDefault();
             }}
           >
             ← Blog
@@ -292,7 +363,7 @@ const Newsroom = () => {
               <select
                 id="mode"
                 value={desk.mode}
-                disabled={dirty}
+                disabled={unsaved}
                 onChange={e => changeMode(e.target.value as Mode)}
               >
                 <option value="manual">Manual</option>
@@ -316,7 +387,8 @@ const Newsroom = () => {
                   {desk.mode !== 'manual' && (
                     <>
                       After a rule fix, a new scan may retry an affected automated draft once.
-                      Saving edits or changing modes prevents a retry.
+                      Saving edits or changing modes prevents a retry under that rule.
+                      New official evidence can also trigger a recheck of an unedited draft while the notice is current.
                     </>
                   )}
                 </p>
@@ -403,10 +475,16 @@ const Newsroom = () => {
                       </>
                     )}
                   </p>
-                  {(story.reason || story.diagnostic) && (
+                  {(story.reason || story.diagnostic || story.blockClass || (story.status === 'draft' && story.activeReview)) && (
                     <p className={s.warning}>
+                      {story.blockClass && blockNames.has(story.blockClass) && (
+                        <strong className={s.check}>{blockNames.get(story.blockClass)}</strong>
+                      )}
                       {story.diagnostic && <CheckDetails diagnostic={story.diagnostic} />}
                       {story.reason}
+                      {story.status === 'draft' && story.activeReview && (
+                        <ActiveReview review={story.activeReview} />
+                      )}
                       <NextStep guidance={draftStep(story)?.[1]} />
                     </p>
                   )}
@@ -424,27 +502,31 @@ const Newsroom = () => {
                         >
                           View report ↗
                         </a>
-                        <button type="button" className={s.danger} onClick={() => withdraw(story)}>
+                        <button type="button" className={s.danger} disabled={unsaved} onClick={() => withdraw(story)}>
                           Withdraw
                         </button>
                       </div>
+                      {cover}
                     </>
                   ) : (
                     <>
-                      <CopyEditor
-                        key={`${story.id}-${viewVersion}`}
-                        item={story}
-                        dirty={dirty}
-                        onDirty={setDirty}
-                        onSave={copy => run({ action: 'save', id: story.id, copy })}
-                      />
+                      <fieldset className={s.workspace} disabled={photoDirty} aria-label="Draft text">
+                        <CopyEditor
+                          key={`${story.id}-${viewVersion}`}
+                          item={story}
+                          dirty={dirty}
+                          onDirty={setDirty}
+                          onSave={copy => run({ action: 'save', id: story.id, copy })}
+                        />
+                      </fieldset>
+                      {cover}
                       {story.status === 'draft' && (
                         <div className={s.row}>
                           {story.copy && (
                             <button
                               className={s.primary}
                               type="button"
-                              disabled={dirty}
+                              disabled={unsaved}
                               onClick={() => publish(story)}
                             >
                               {story.published
@@ -456,7 +538,7 @@ const Newsroom = () => {
                             <button
                               className={s.danger}
                               type="button"
-                              disabled={dirty}
+                              disabled={unsaved}
                               onClick={() => discardDraft(story)}
                             >
                               Discard draft
